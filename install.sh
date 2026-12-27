@@ -2,7 +2,7 @@
 # NodeGuard — interactive installer for Ubuntu/Debian servers with systemd.
 #
 # One-line install from GitHub (asks the questions below in your terminal):
-#   curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/Node-Manager/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/main/install.sh | sudo bash
 #
 # Or from a local checkout / downloaded copy:
 #   sudo bash install.sh
@@ -28,7 +28,7 @@
 #   --ttl SECONDS        Setup token lifetime, 60..3600 (default 900 = 15 minutes)
 #   --public-url URL     Override the stored public URL of the panel
 #   --skip-dns-check     Continue even if DOMAIN does not resolve to this server
-#   --repo-slug OWNER/REPO  GitHub repository to download (default onlyoneiliya/Node-Manager)
+#   --repo-slug OWNER/REPO  GitHub repository to download (default onlyoneiliya/NodeGuard)
 #   --ref REF            GitHub branch or tag to download (default main)
 #   --source-dir DIR     Install from an existing local nodeguard source directory
 #   --archive FILE       Install from a local .tar.gz source archive
@@ -40,7 +40,7 @@ set -euo pipefail
 
 DEFAULT_PORT="8080"
 DEFAULT_TTL="900"
-DEFAULT_REPO_SLUG="onlyoneiliya/Node-Manager"
+DEFAULT_REPO_SLUG="onlyoneiliya/NodeGuard"
 DEFAULT_REPO_REF="main"
 
 PORT=""
@@ -76,7 +76,7 @@ usage() {
 NodeGuard installer (Ubuntu/Debian, systemd)
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/Node-Manager/main/install.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/main/install.sh | sudo bash
   sudo bash install.sh [options]
 
 Options:
@@ -89,7 +89,7 @@ Options:
   --ttl SECONDS           Setup token lifetime 60..3600 (default 900 = 15 min)
   --public-url URL        Override the panel's stored public URL
   --skip-dns-check        Continue even if the domain does not resolve here
-  --repo-slug OWNER/REPO  GitHub repo to download (default onlyoneiliya/Node-Manager)
+  --repo-slug OWNER/REPO  GitHub repo to download (default onlyoneiliya/NodeGuard)
   --ref REF               Branch or tag to download (default main)
   --source-dir DIR        Use a local nodeguard source directory
   --archive FILE          Use a local .tar.gz source archive

@@ -83,7 +83,7 @@ NodeGuard یک پنل وب سبک و مستقل (FastAPI + SQLite) برای ات
 ### روش ۱: اسکریپت تعاملی `install.sh` (پیشنهادی)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/Node-Manager/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/main/install.sh | sudo bash
 ```
 
 یا از داخل پوشه پروژه:
@@ -117,7 +117,7 @@ sudo nodeguard-setup-token --ttl 600  # اعتبار دلخواه بین 60 تا
 | `--ttl SECONDS` | اعتبار توکن راه‌اندازی (60..3600). | `900` |
 | `--public-url URL` | ذخیره آدرس عمومی پنل (مسیر مخفی در صورت نبودن به آن اضافه می‌شود). | خودکار |
 | `--skip-dns-check` | ادامه حتی اگر DNS دامنه به این سرور اشاره نکند. | خاموش |
-| `--repo-slug OWNER/REPO` / `--ref REF` | مخزن و شاخه GitHub برای دانلود سورس. | `onlyoneiliya/Node-Manager`@`main` |
+| `--repo-slug OWNER/REPO` / `--ref REF` | مخزن و شاخه GitHub برای دانلود سورس. | `onlyoneiliya/NodeGuard`@`main` |
 | `--source-dir DIR` / `--archive FILE` | نصب از پوشه یا آرشیو محلی. | — |
 | `--non-interactive` | بدون سوال؛ پورت 8080، HTTP، توکن ۱۵ دقیقه‌ای، مسیر تصادفی (یا مسیر موجود). | — |
 | `--dry-run` | فقط بررسی‌ها و نمایش برنامه نصب؛ هیچ تغییری اعمال نمی‌شود. | — |
