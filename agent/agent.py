@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-AGENT_VERSION = "1"
+AGENT_VERSION = "1.1"
 
 DEFAULT_CONFIG_PATH = "/etc/nodeguard-agent/config.json"
 DEFAULT_STATE_DIR = "/var/lib/nodeguard-agent"

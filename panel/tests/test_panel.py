@@ -674,6 +674,66 @@ def test_index_boot_text_is_bilingual_without_inline_script(env):
     assert css.count("@font-face") == 4
 
 
+def test_mobile_layout_uses_responsive_viewport_and_stacked_tables(env):
+    html = env.get("/").text
+    assert (
+        'name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"'
+        in html
+    )
+    css = env.get("/assets/styles.css").text
+    # Desktop keeps the regular table inside its horizontal scroll wrapper.
+    assert "min-width: 640px" in css
+    assert "overflow-x: auto" in css
+    # The page never scrolls sideways; tables become stacked cards on phones.
+    assert "overflow-x: clip" in css
+    assert "@media (max-width: 900px)" in css
+    assert "table.tbl td::before" in css
+    assert "content: attr(data-label)" in css
+    assert "table.tbl thead { display: none; }" in css
+    # Notch/home-indicator safe areas and touch-friendly form controls.
+    assert "env(safe-area-inset-bottom, 0px)" in css
+    assert "font-size: 16px" in css and "min-height: 44px" in css
+
+    js = env.get("/assets/app.js").text
+    catalog = _en_catalog(js)
+    assert catalog["ترافیک مصرفی"] == "Traffic used"
+    assert catalog["انقضا"] == "Expiry"
+    # Each stacked row cell carries the localized label rendered by CSS.
+    for label in ('esc(t("سرور"))', 'esc(t("وضعیت"))', 'esc(t("نرخ لحظه‌ای"))', 'esc(t("منابع"))', 'esc(t("انقضا"))'):
+        assert f'data-label="${{{label}}}"' in js
+    # The traffic and expiry cells are localized templates with the label baked in.
+    traffic_pairs = [
+        (fa, en) for fa, en in catalog.items()
+        if 'data-label="ترافیک مصرفی"' in fa and 'data-label="Traffic used"' in en
+    ]
+    assert traffic_pairs, "traffic cells need a localized data-label"
+    expiry_pairs = [
+        (fa, en) for fa, en in catalog.items()
+        if 'data-label="انقضا"' in fa and 'data-label="Expiry"' in en
+    ]
+    assert expiry_pairs, "expiry cell needs a localized data-label"
+
+
+def test_version_1_1_allows_agent_update(env):
+    from app.version import AGENT_VERSION
+
+    assert PANEL_VERSION == "1.1"
+    assert AGENT_VERSION == "1.1"
+    agent_src = (PANEL_DIR.parent / "agent" / "agent.py").read_text(encoding="utf-8")
+    assert 'AGENT_VERSION = "1.1"' in agent_src
+    # The panel serves the 1.1 agent source so existing 1.x agents update.
+    served = env.get("/agent.py")
+    assert served.status_code == 200
+    assert 'AGENT_VERSION = "1.1"' in served.text
+    assert "class Agent" in served.text
+    # The UI exposes the "Update agent" action for online servers.
+    js = env.get("/assets/app.js").text
+    assert any(
+        'data-action="agent-update"' in en for en in _en_catalog(js).values()
+    )
+    assert "'agent-update': actAgentUpdate" in js
+
+
 def test_login_throttle_via_api(env):
     for _ in range(10):
         res = login(env, password="wrong-password")

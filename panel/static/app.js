@@ -365,12 +365,12 @@
     "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-logs\" data-node-id=\"{0}\" title=\"مشاهده لاگ‌ها\">{1} لاگ</button>": "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-logs\" data-node-id=\"{0}\" title=\"View logs\">{1} Logs</button>",
     "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\" title=\"محدودیت ترافیک و زمان\">{1} محدودیت</button>": "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\" title=\"Traffic and time limits\">{1} Limits</button>",
     "در آخرین اسکن دیده نشد": "Not seen in the last scan",
-    "<td><span class=\"muted\">—</span><div class=\"cell-sub\">داده ترافیک دریافت نشده</div></td>": "<td><span class=\"muted\">—</span><div class=\"cell-sub\">Traffic data not received</div></td>",
+    "<td data-label=\"ترافیک مصرفی\"><span class=\"muted\">—</span><div class=\"cell-sub\">داده ترافیک دریافت نشده</div></td>": "<td data-label=\"Traffic used\"><span class=\"muted\">—</span><div class=\"cell-sub\">Traffic data not received</div></td>",
     " · باقی: {0}": " · Remaining: {0}",
     " · سقف تمام شده": " · Cap reached",
-    "<td style=\"min-width:165px\">\n          <div class=\"cell-num\">{0} <span class=\"muted\">/ {1}</span></div>\n          <div class=\"mt-1\">{2}</div>\n          <div class=\"cell-sub\">{3} از سقف{4}</div>\n        </td>": "<td style=\"min-width:165px\">\n          <div class=\"cell-num\">{0} <span class=\"muted\">/ {1}</span></div>\n          <div class=\"mt-1\">{2}</div>\n          <div class=\"cell-sub\">{3} of cap{4}</div>\n        </td>",
-    "<td style=\"min-width:120px\">\n          <div class=\"cell-num\">{0}</div>\n          <div class=\"cell-sub\">بدون سقف ترافیک</div>\n        </td>": "<td style=\"min-width:120px\">\n          <div class=\"cell-num\">{0}</div>\n          <div class=\"cell-sub\">No traffic cap</div>\n        </td>",
-    "<td><span class=\"muted\">بدون محدودیت زمانی</span></td>": "<td><span class=\"muted\">No time limit</span></td>",
+    "<td data-label=\"ترافیک مصرفی\" style=\"min-width:165px\">\n          <div class=\"cell-num\">{0} <span class=\"muted\">/ {1}</span></div>\n          <div class=\"mt-1\">{2}</div>\n          <div class=\"cell-sub\">{3} از سقف{4}</div>\n        </td>": "<td data-label=\"Traffic used\" style=\"min-width:165px\">\n          <div class=\"cell-num\">{0} <span class=\"muted\">/ {1}</span></div>\n          <div class=\"mt-1\">{2}</div>\n          <div class=\"cell-sub\">{3} of cap{4}</div>\n        </td>",
+    "<td data-label=\"ترافیک مصرفی\" style=\"min-width:120px\">\n          <div class=\"cell-num\">{0}</div>\n          <div class=\"cell-sub\">بدون سقف ترافیک</div>\n        </td>": "<td data-label=\"Traffic used\" style=\"min-width:120px\">\n          <div class=\"cell-num\">{0}</div>\n          <div class=\"cell-sub\">No traffic cap</div>\n        </td>",
+    "<td data-label=\"انقضا\"><span class=\"muted\">بدون محدودیت زمانی</span></td>": "<td data-label=\"Expiry\"><span class=\"muted\">No time limit</span></td>",
     "<td class=\"actions\"><div class=\"flex\" style=\"gap:5px;flex-wrap:nowrap\">\n          <button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\">{1} محدودیت</button>\n          <a class=\"btn btn-xs btn-ghost\" href=\"#/nodes/{2}\">جزئیات</a>\n        </div></td>": "<td class=\"actions\"><div class=\"flex\" style=\"gap:5px;flex-wrap:nowrap\">\n          <button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\">{1} Limits</button>\n          <a class=\"btn btn-xs btn-ghost\" href=\"#/nodes/{2}\">Details</a>\n        </div></td>",
     "هنوز نودی شناسایی نشده است": "No nodes discovered yet",
     "پس از اتصال ایجنت یک سرور و نصب PasarGuard (داکر) یا Rebecca (باینری systemd یا داکر) روی آن، نودها به‌صورت خودکار در اینجا نمایش داده می‌شوند.": "Once an agent connects and PasarGuard (Docker) or Rebecca (systemd binary or Docker) is installed on a server, its nodes appear here automatically.",
@@ -2745,48 +2745,48 @@
     const sub = n.auto_stopped ? limitReasonLabel(n.stop_reason) : (!n.present ? t("در آخرین اسکن دیده نشد") : '');
     const cells = [];
 
-    cells.push(`<td>
+    cells.push(`<td class="cell-primary">
         <div class="cell-main"><a href="#/nodes/${id}" style="color:var(--text)">${esc(n.display_name || n.name || n.node_key)}</a>${kindBadge(n.kind)}</div>
         <div class="cell-sub"><span class="mono">${esc(n.node_key)}</span>${n.alias && n.name ? ` · ${esc(n.name)}` : ''}</div>
       </td>`);
 
     if (!hideServer) {
       const srvSub = n.server_status && n.server_status !== 'online' ? serverStatusInfo(n.server_status).text : '';
-      cells.push(`<td>
+      cells.push(`<td data-label="${esc(t("سرور"))}">
           <a href="#/servers/${Number(n.server_id)}" style="color:var(--text-2)">${esc(n.server_name || `#${n.server_id}`)}</a>
           ${srvSub ? `<div class="cell-sub">${esc(srvSub)}</div>` : ''}
         </td>`);
     }
 
-    cells.push(`<td>${pill(si.text, si.tone)}${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ''}</td>`);
+    cells.push(`<td data-label="${esc(t("وضعیت"))}">${pill(si.text, si.tone)}${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ''}</td>`);
 
     const used = n.traffic_ok ? Number(n.traffic_used || 0) : null;
     const limit = Number(n.limit_bytes || 0);
     if (used === null) {
-      cells.push(t("<td><span class=\"muted\">—</span><div class=\"cell-sub\">داده ترافیک دریافت نشده</div></td>"));
+      cells.push(t("<td data-label=\"ترافیک مصرفی\"><span class=\"muted\">—</span><div class=\"cell-sub\">داده ترافیک دریافت نشده</div></td>"));
     } else if (limit > 0) {
       const rawPct = (100 * used) / limit;
       const width = Math.max(0, Math.min(100, rawPct));
       const tone = rawPct >= 90 ? 'bad' : (rawPct >= 70 ? 'warn' : 'ok');
       const remaining = n.remaining_bytes === null || n.remaining_bytes === undefined ? Math.max(0, limit - used) : Number(n.remaining_bytes);
-      cells.push(t("<td style=\"min-width:165px\">\n          <div class=\"cell-num\">{0} <span class=\"muted\">/ {1}</span></div>\n          <div class=\"mt-1\">{2}</div>\n          <div class=\"cell-sub\">{3} از سقف{4}</div>\n        </td>", esc(fmtBytes(used)), esc(fmtBytes(limit)), bar(width, tone, true), esc(fmtPct(rawPct)), remaining > 0 ? t(" · باقی: {0}", esc(fmtBytes(remaining))) : t(" · سقف تمام شده")));
+      cells.push(t("<td data-label=\"ترافیک مصرفی\" style=\"min-width:165px\">\n          <div class=\"cell-num\">{0} <span class=\"muted\">/ {1}</span></div>\n          <div class=\"mt-1\">{2}</div>\n          <div class=\"cell-sub\">{3} از سقف{4}</div>\n        </td>", esc(fmtBytes(used)), esc(fmtBytes(limit)), bar(width, tone, true), esc(fmtPct(rawPct)), remaining > 0 ? t(" · باقی: {0}", esc(fmtBytes(remaining))) : t(" · سقف تمام شده")));
     } else {
-      cells.push(t("<td style=\"min-width:120px\">\n          <div class=\"cell-num\">{0}</div>\n          <div class=\"cell-sub\">بدون سقف ترافیک</div>\n        </td>", esc(fmtBytes(used))));
+      cells.push(t("<td data-label=\"ترافیک مصرفی\" style=\"min-width:120px\">\n          <div class=\"cell-num\">{0}</div>\n          <div class=\"cell-sub\">بدون سقف ترافیک</div>\n        </td>", esc(fmtBytes(used))));
     }
 
     if (full) {
-      cells.push(`<td class="cell-num">${n.traffic_ok ? esc(fmtRate(n.traffic_rate || 0)) : '<span class="muted">—</span>'}</td>`);
+      cells.push(`<td class="cell-num" data-label="${esc(t("نرخ لحظه‌ای"))}">${n.traffic_ok ? esc(fmtRate(n.traffic_rate || 0)) : '<span class="muted">—</span>'}</td>`);
       const cpuTxt = n.cpu_pct === null || n.cpu_pct === undefined ? '—' : fmtPct(n.cpu_pct);
       const memTxt = n.mem_bytes === null || n.mem_bytes === undefined ? '—' : fmtBytes(n.mem_bytes);
       const pidsTxt = n.pids === null || n.pids === undefined ? '' : ` · ${fmtNum(n.pids)} PID`;
-      cells.push(`<td class="cell-num"><div>CPU ${esc(cpuTxt)}</div><div class="cell-sub">RAM ${esc(memTxt)}${esc(pidsTxt)}</div></td>`);
+      cells.push(`<td class="cell-num" data-label="${esc(t("منابع"))}"><div>CPU ${esc(cpuTxt)}</div><div class="cell-sub">RAM ${esc(memTxt)}${esc(pidsTxt)}</div></td>`);
     }
 
     if (!n.expires_at) {
-      cells.push(t("<td><span class=\"muted\">بدون محدودیت زمانی</span></td>"));
+      cells.push(t("<td data-label=\"انقضا\"><span class=\"muted\">بدون محدودیت زمانی</span></td>"));
     } else {
       const expired = n.expires_in !== null && n.expires_in !== undefined && Number(n.expires_in) <= 0;
-      cells.push(`<td><div class="cell-num"${expired ? ' style="color:#ffb4b4"' : ''}>${esc(fmtRemaining(n.expires_in))}</div><div class="cell-sub">${esc(fmtDateTime(n.expires_at))}</div></td>`);
+      cells.push(`<td data-label="${esc(t("انقضا"))}"><div class="cell-num"${expired ? ' style="color:#ffb4b4"' : ''}>${esc(fmtRemaining(n.expires_in))}</div><div class="cell-sub">${esc(fmtDateTime(n.expires_at))}</div></td>`);
     }
 
     if (full) {

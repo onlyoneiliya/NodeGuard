@@ -5,10 +5,11 @@ NodeGuard is a lightweight, self-contained web panel (FastAPI + SQLite) that con
 - Complete Persian (RTL) UI with no CDN or external resources (Vazirmatn fonts are bundled locally in `panel/static/fonts/`).
 - **Bilingual Persian/English UI:** a language switcher on the login/setup screens and in the top bar. Persian is the default, right-to-left, using Vazirmatn; English is left-to-right using the operating system's system font (no extra fonts or libraries, no network requests). All English translations live inside `app.js`, and the selected language is stored in the browser's `localStorage`.
 - Simple login page: the title "Node management panel" appears under the NodeGuard name, and the explanatory text below the login card has been removed.
+- **Mobile-friendly UI:** on phones and small tablets (≤900px) tables become stacked, labelled cards instead of scrolling sideways, touch targets and form inputs are enlarged (16px inputs prevent iOS zoom, safe-area insets keep the bottom navigation clear of notches), and the page never scrolls horizontally. Desktop keeps the full table layout.
 - Agents connect **only from the node server to the panel**; no inbound port needs to be opened on node servers.
 - **Secret panel path** (e.g. `https://panel.example.com/ng-a1b2c3d4e5f6`): every part of the panel is served only under that path, and every other URL returns a plain 404.
 - One-line interactive installation from GitHub: asks for the port, secret path, HTTP or domain + automatic HTTPS (Caddy + Let's Encrypt), and a one-time 15-minute setup token to set the admin password. Login is password-only (no username required).
-- Versions: panel `1`, agent `1`, 140 automated tests (101 agent tests + 39 panel tests).
+- Versions: panel `1.1`, agent `1.1`, 142 automated tests (101 agent tests + 41 panel tests). See [Updating](#updating) for upgrading an existing 1.x installation.
 
 ---
 
@@ -440,7 +441,35 @@ Notes:
 
 ## Updating
 
-**Panel:** copy the new project files to the server and re-run the script:
+### Updating an existing 1.x installation to 1.1
+
+Version 1.1 is a drop-in update: the database, admin password, secret path, servers, nodes, limits, and history are all preserved. Run the one-line installer from the `v1.1` tag on the panel server:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/v1.1/install.sh | sudo bash -s -- --ref v1.1
+```
+
+The installer detects the existing installation and asks the same questions as a fresh install:
+
+- **Port:** type your current panel port (the prompt shows `8080` as the default, so do not just press Enter if your panel runs on another port).
+- **Secret path:** press Enter to keep the existing secret path (it is read from `/etc/nodeguard/panel.env` and shown as the default).
+- **Mode:** choose the mode your panel already uses: `1` for HTTP, or `2` for domain + HTTPS (then enter the same domain and optional email).
+
+On a domain/HTTPS install you can pass the domain up front so only the port and path prompts remain:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/v1.1/install.sh | sudo bash -s -- --ref v1.1 --domain panel.example.com
+```
+
+Or run it fully non-interactively (HTTP example; add your port and keep or omit `--panel-path` to preserve the stored one):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/v1.1/install.sh | sudo bash -s -- --ref v1.1 --port 8080 --http --non-interactive
+```
+
+After the panel restarts, open **Settings** and confirm the panel version is `1.1`. Then update the agents: for each online server open its details page and click **Update agent**. The agent downloads the `1.1` source from the panel, validates it, keeps the previous version as `agent.py.bak`, and restarts; node state and traffic counters are preserved. The **Update agent** button is shown while the server is online, so for a server that is currently offline, wait until it reconnects and then click **Update agent** on its page.
+
+**Panel (manual/source method):** copy the new project files to the server and re-run the script:
 
 ```bash
 sudo bash install.sh --port 8080 --http --non-interactive
@@ -561,9 +590,9 @@ python -m pytest agent/tests panel/tests -q
 ```
 
 - Agent tests: `agent/tests/test_agent.py` (101 tests)
-- Panel tests: `panel/tests/test_panel.py` (39 tests; covering setup token and secret path, password-only login/setup, agent interval settings, login page without footer text and with the "Node management panel" subtitle, bilingual/English catalog, language switch, English pluralization/wording, and stop/restart/new-install-token confirmation titles)
+- Panel tests: `panel/tests/test_panel.py` (41 tests; covering setup token and secret path, password-only login/setup, agent interval settings, login page without footer text and with the "Node management panel" subtitle, bilingual/English catalog, language switch, English pluralization/wording, stop/restart/new-install-token confirmation titles, the mobile responsive viewport/stacked-table layout, and the 1.1 version/agent-update wiring)
 
-**140 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel tests use `TestClient` and a temporary database and do not touch any real service.
+**142 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel tests use `TestClient` and a temporary database and do not touch any real service.
 
 Example on a server with a dedicated virtualenv:
 
