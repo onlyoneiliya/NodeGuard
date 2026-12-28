@@ -6,10 +6,11 @@ NodeGuard is a lightweight, self-contained web panel (FastAPI + SQLite) that con
 - **Bilingual Persian/English UI:** a language switcher on the login/setup screens and in the top bar. Persian is the default, right-to-left, using Vazirmatn; English is left-to-right using the operating system's system font (no extra fonts or libraries, no network requests). All English translations live inside `app.js`, and the selected language is stored in the browser's `localStorage`.
 - Simple login page: the title "Node management panel" appears under the NodeGuard name, and the explanatory text below the login card has been removed.
 - **Mobile-friendly UI:** on phones and small tablets (≤900px) tables become stacked, labelled cards instead of scrolling sideways, touch targets and form inputs are enlarged (16px inputs prevent iOS zoom, safe-area insets keep the bottom navigation clear of notches), and the page never scrolls horizontally. Desktop keeps the full table layout.
+- **One-command updates (`nodeguard update`):** from 1.1 onwards, `sudo nodeguard update` checks GitHub for the latest release, shows download progress, backs up the database and code, updates in place while keeping the password, secret path and all data, verifies the new version and rolls back automatically on failure. `nodeguard status` summarizes the installation and any agents that still need updating.
 - Agents connect **only from the node server to the panel**; no inbound port needs to be opened on node servers.
 - **Secret panel path** (e.g. `https://panel.example.com/ng-a1b2c3d4e5f6`): every part of the panel is served only under that path, and every other URL returns a plain 404.
 - One-line interactive installation from GitHub: asks for the port, secret path, HTTP or domain + automatic HTTPS (Caddy + Let's Encrypt), and a one-time 15-minute setup token to set the admin password. Login is password-only (no username required).
-- Versions: panel `1.1`, agent `1.1`, 142 automated tests (101 agent tests + 41 panel tests). See [Updating](#updating) for upgrading an existing 1.x installation.
+- Versions: panel `1.1`, agent `1.1`, 179 automated tests (101 agent tests + 78 panel tests, including 37 CLI tests). See [Updating](#updating) for the `nodeguard update` command and the one-time installer step for 1.0 and earlier 1.1 installations without the CLI.
 
 ---
 
@@ -155,7 +156,7 @@ The script:
 3. Creates `/var/lib/nodeguard` (owned by `nodeguard`, mode 750) and `/etc/nodeguard/panel.env` (containing `NODEGUARD_BASE_PATH`).
 4. Initializes the database, creates the admin user or setup token, and stores `--public-url` in settings.
 5. Creates, enables, and restarts `nodeguard-panel.service` and health-checks `http://HOST:PORT/BASE_PATH/`.
-6. Installs the `/usr/local/bin/nodeguard-setup-token` helper to issue a new setup token.
+6. Installs `/usr/local/bin/nodeguard-setup-token` (issues a new setup token) and `/usr/local/bin/nodeguard` (the `update`, `status` and `version` command-line tool).
 
 If a password is generated without `--setup-token`, it is printed once in the output and saved to `/root/nodeguard-admin-password.txt` (mode 600). Re-running the script on an existing installation does not change the existing password, user, or secret path, and prints `Password: unchanged`; use `--reset-password` or the "Change password" section in panel settings to change it.
 
@@ -203,6 +204,8 @@ ufw allow 8080/tcp
 | Initial password file | `/root/nodeguard-admin-password.txt` |
 | Setup token (only until used/expired) | `/root/nodeguard-setup-token.txt` (root-only, 600) |
 | New-token helper | `/usr/local/bin/nodeguard-setup-token` |
+| Update/status CLI | `/usr/local/bin/nodeguard` |
+| Update backups and logs | `/var/backups/nodeguard/` (mode 700; database/code backups and installer logs mode 600) |
 
 **Agent (on node servers):**
 
@@ -441,9 +444,72 @@ Notes:
 
 ## Updating
 
-### Updating an existing 1.x installation to 1.1
+### Updating with the `nodeguard` command (1.1+)
 
-Version 1.1 is a drop-in update: the database, admin password, secret path, servers, nodes, limits, and history are all preserved. Run the one-line installer from the `v1.1` tag on the panel server:
+On NodeGuard 1.1 and newer, update the panel in place with one command:
+
+```bash
+sudo nodeguard update
+```
+
+The updater is a small standard-library-only Python 3 tool installed at `/usr/local/bin/nodeguard`. It prints colored steps (when connected to a terminal), a download progress bar and a summary, and performs these steps:
+
+1. Finds the newest GitHub release (or the release/branch given with `--version REF`) and compares it with the installed panel version. If you are already on the latest version it exits without changing anything.
+2. Downloads the release source archive (with codeload/GitHub fallbacks), checks the archive layout, extracts it into a temporary directory and verifies that the source declares the expected version before touching the installation.
+3. Backs up the SQLite database with SQLite's online backup API to `/var/backups/nodeguard/nodeguard-pre-update-<timestamp>.db` and the current panel/agent code to `/var/backups/nodeguard/code-pre-update-<timestamp>.tar.gz`.
+4. Runs the release's own `install-panel.sh` with the existing bind address, port, secret path and stored public URL, using `--setup-token` only as a "keep existing admin credentials" path. Your database, admin password, secret path, servers, nodes, limits, history, settings and Caddy configuration are preserved.
+5. Verifies the newly installed panel version and that `nodeguard-panel.service` is active, then prints the panel URL, backup paths, installer log path and a reminder if any enrolled agents are still on an older version.
+6. If the installer fails or verification does not match, it stops the service, restores the previous code and database and starts the old service again. The backup files are kept. The full installer output is saved to `/var/backups/nodeguard/update-<timestamp>.log`.
+
+Commands and options:
+
+| Command / option | Description |
+|---|---|
+| `sudo nodeguard update` | Update to the latest GitHub release. |
+| `sudo nodeguard update --check` | Only check whether a newer release exists; changes nothing and does not require root. |
+| `sudo nodeguard update --version v1.1` | Install a specific release tag, branch or ref instead of the latest release. |
+| `sudo nodeguard update --force` | Reinstall the same version, or allow a downgrade to an older `--version`. |
+| `--no-color` | Disable ANSI colors (the `NO_COLOR` environment variable is also respected). |
+| `sudo nodeguard status` | Show panel/agent versions, service state, panel URL, base path, access mode, server/agent counts and backup folder. |
+| `nodeguard version` / `nodeguard --version` | Show CLI, panel and agent versions (or just the CLI version). |
+| `nodeguard --help`, `nodeguard update --help` | Show usage and examples. |
+
+Abridged example of `sudo nodeguard update` output:
+
+```
+NodeGuard updater
+  Installed: 1.1  (/opt/nodeguard)
+  Target:    v1.2  https://github.com/onlyoneiliya/NodeGuard/releases/tag/v1.2
+
+[1/4] Downloading NodeGuard v1.2
+✓ Downloaded v1.2 (420.0 KB)
+✓ Source verified (panel 1.2, agent 1.2)
+[2/4] Backing up database and current code
+✓ Database backup: /var/backups/nodeguard/nodeguard-pre-update-20261228-120000.db
+✓ Code backup: /var/backups/nodeguard/code-pre-update-20261228-120000.tar.gz
+[3/4] Installing NodeGuard v1.2
+✓ Installer finished (log: /var/backups/nodeguard/update-20261228-120000.log)
+[4/4] Verifying the new installation
+✓ Panel 1.2 verified; service is active.
+
+Update complete: NodeGuard 1.1 → 1.2
+...
+• Agents: 2 of 2 enrolled agent(s) are not on 1.2 yet (1.1: 2). Open each server in the panel and click 'Update agent'.
+```
+
+> `nodeguard update` updates the **panel** and the agent source served by the panel. Agents installed on node servers are still updated from the panel UI: open each server's details page and click **Update agent** (the updater reminds you when enrolled agents are not on the new version yet).
+
+If the updater fails, check the printed error and `/var/backups/nodeguard/update-*.log`. Common causes are missing outbound access to GitHub, an invalid `--version` ref, or the installer health check failing; the previous installation is restored automatically whenever the installer had started. `--check` is a safe read-only way to test GitHub connectivity:
+
+```bash
+sudo nodeguard update --check
+```
+
+The CLI reads its defaults from the installed panel: `/opt/nodeguard/panel/app/version.py`, `/etc/nodeguard/panel.env`, the SQLite database in `/var/lib/nodeguard`, the managed block in `/etc/caddy/Caddyfile`, and stores backups in `/var/backups/nodeguard`. For custom layouts and tests these environment variables override the defaults: `NODEGUARD_APP_ROOT`, `NODEGUARD_ENV_FILE`, `NODEGUARD_CADDYFILE`, `NODEGUARD_BACKUP_DIR`, `NODEGUARD_SERVICE`, `NODEGUARD_REPO`.
+
+### First update from 1.0 or an earlier 1.1 build: install the current 1.1 with the one-time installer
+
+Version 1.0 and the first 1.1 build (before the `nodeguard` command was added) do not include the CLI. Run the current 1.1 one-line installer once on the panel server; it updates the panel and installs `/usr/local/bin/nodeguard`. After that, use `sudo nodeguard update` for future updates.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/v1.1/install.sh | sudo bash -s -- --ref v1.1
@@ -467,7 +533,9 @@ Or run it fully non-interactively (HTTP example; add your port and keep or omit 
 curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/v1.1/install.sh | sudo bash -s -- --ref v1.1 --port 8080 --http --non-interactive
 ```
 
-After the panel restarts, open **Settings** and confirm the panel version is `1.1`. Then update the agents: for each online server open its details page and click **Update agent**. The agent downloads the `1.1` source from the panel, validates it, keeps the previous version as `agent.py.bak`, and restarts; node state and traffic counters are preserved. The **Update agent** button is shown while the server is online, so for a server that is currently offline, wait until it reconnects and then click **Update agent** on its page.
+After the panel restarts, verify with `nodeguard version` and `nodeguard status` (or open **Settings** and confirm the panel version is `1.1`). Then update the agents: for each online server open its details page and click **Update agent**. The panel serves the new agent source at `PANEL_PATH/agent.py`; the agent validates it, keeps the previous version as `agent.py.bak`, and restarts; node state and traffic counters are preserved. The **Update agent** button is shown while the server is online, so for a server that is currently offline, wait until it reconnects and then click **Update agent** on its page.
+
+### Manual update (source or existing 1.x installer)
 
 **Panel (manual/source method):** copy the new project files to the server and re-run the script:
 
@@ -481,13 +549,13 @@ Or directly:
 sudo bash install-panel.sh --port 8080 --public-url http://SERVER_IP:8080/ng-SECRET
 ```
 
-Re-running updates the code in `/opt/nodeguard`, preserves the existing database, password, and secret path, and restarts the service. If you omit `--base-path`/`--panel-path`, `NODEGUARD_BASE_PATH` is read from `/etc/nodeguard/panel.env` and kept. If you omit `--public-url`, the value stored in settings is left unchanged. If an admin already exists, no new token is issued even with `--setup-token`, and the old token file is removed.
+Re-running updates the code in `/opt/nodeguard`, installs `/usr/local/bin/nodeguard`, preserves the existing database, password, and secret path, and restarts the service. If you omit `--base-path`/`--panel-path`, `NODEGUARD_BASE_PATH` is read from `/etc/nodeguard/panel.env` and kept. If you omit `--public-url`, the value stored in settings is left unchanged. If an admin already exists, no new token is issued even with `--setup-token`, and the old token file is removed.
 
 > If you change the secret path, first (or immediately afterwards) update `panel_url` in `/etc/nodeguard-agent/config.json` on all agents to the new path and run `systemctl restart nodeguard-agent`, because the old URL returns 404.
 
-**Agent:** the new agent version lives next to the panel in `agent/agent.py` and is served by the panel at `/agent.py`. On the server details page, click **Update agent**; the agent downloads the new version, keeps the current one as `agent.py.bak`, replaces it, and restarts the service (state and traffic are preserved). If the versions are already the same, the message "Agent is already up to date" is shown.
+**Agent:** the agent version lives in `agent/agent.py` and is served by the panel at `/agent.py`. On the server details page, click **Update agent**; the agent downloads the new version, keeps the current one as `agent.py.bak`, replaces it, and restarts the service (state and traffic are preserved). If the versions are already the same, the message "Agent is already up to date" is shown.
 
-> After any change to `agent/agent.py`, increase `AGENT_VERSION` so the update can be detected through the panel.
+> After any change to `agent/agent.py`, increase `AGENT_VERSION` so the update can be detected through the panel. The panel and agent versions are bumped together for each release.
 
 ---
 
@@ -526,6 +594,7 @@ sudo systemctl start nodeguard-panel
 - The database backup contains the password hash, agent token hashes, and history; keep it confidential.
 - You can also include the panel configuration in `/etc/nodeguard/panel.env` and the agent files in `/etc/nodeguard-agent/` and `/var/lib/nodeguard-agent/state.json` (auto-stop/manual-stop state and traffic baseline) in your backups.
 - Automatic retention: the panel's maintenance loop runs every 5 minutes and deletes records older than `retention_days`.
+- `sudo nodeguard update` also creates its own safety backups in `/var/backups/nodeguard/` before changing anything: `nodeguard-pre-update-<timestamp>.db` (consistent SQLite online backup), `code-pre-update-<timestamp>.tar.gz` (panel app/static, requirements and agent files) and `update-<timestamp>.log` (full installer output). The folder is mode 700 and the files are mode 600. Failed updates restore these automatically; to restore manually, stop `nodeguard-panel.service`, copy the chosen `.db` backup over `/var/lib/nodeguard/nodeguard.db` (removing `-wal`/`-shm` sidecars and keeping `nodeguard:nodeguard` ownership), and for a code rollback extract the chosen `code-pre-update-*.tar.gz` into `/opt/nodeguard` so `panel/app`, `panel/static`, `panel/requirements.txt` and `agent/` are replaced, then start the service. Old updater backups are not deleted automatically; remove them when no longer needed.
 
 ---
 
@@ -548,6 +617,10 @@ sudo systemctl start nodeguard-panel
 | Node logs or control fail | The node must be `present`; Docker nodes need a container name and binary nodes need `service_name`. Check the command error in the panel (details/activity) and the agent log. |
 | Agent update does not happen | The panel must serve `PANEL_PATH/agent.py` (check with `curl -fsS http://PANEL/PANEL_PATH/agent.py | grep -m1 AGENT_VERSION`). If the versions are the same, the message "Agent is already up to date" is shown. |
 | Installer health check fails | Check `journalctl -u nodeguard-panel -n 40`; the script probes the actual bind address (`--host`) at `http://HOST:PORT/BASE_PATH/`. |
+| `nodeguard: command not found` | The CLI is installed by the current 1.1+ panel installer (`/usr/local/bin/nodeguard`). If the panel is on 1.0 or an earlier 1.1 build without the CLI, run the one-time `v1.1` installer once (see [First update from 1.0 or an earlier 1.1 build](#first-update-from-10-or-an-earlier-11-build-install-the-current-11-with-the-one-time-installer)); after that `sudo nodeguard update` keeps it updated. |
+| `nodeguard update` says it must be run as root | Run it with `sudo nodeguard update`. Read-only `nodeguard status`, `nodeguard version` and `nodeguard update --check` work without root (some database/server details may require root). |
+| `nodeguard update` cannot reach GitHub | Check outbound HTTPS access from the panel server (`curl -sI https://api.github.com/repos/onlyoneiliya/NodeGuard/releases/latest`) and run `sudo nodeguard update --check` to confirm the lookup; the updater tries the GitHub API, the releases/latest redirect and three download URLs, and supports `NODEGUARD_REPO=owner/repo` for forks. |
+| `nodeguard update` fails or rolls back | The error is printed together with the last lines of the installer log. The updater stops the service, restores the previous code and database, and starts the old service again; review the full `/var/backups/nodeguard/update-<timestamp>.log` and the backups printed in the summary, or re-run with a specific release (`sudo nodeguard update --version v1.1`). |
 
 > **Important:** never stop/restart real node services (such as `pg-node-service`, `finlad-service`, `x-ui`, `pg-node-bot`, `monitor-bot`) for testing without coordination. `node.start` on an already running node is only a safe no-op.
 
@@ -591,8 +664,9 @@ python -m pytest agent/tests panel/tests -q
 
 - Agent tests: `agent/tests/test_agent.py` (101 tests)
 - Panel tests: `panel/tests/test_panel.py` (41 tests; covering setup token and secret path, password-only login/setup, agent interval settings, login page without footer text and with the "Node management panel" subtitle, bilingual/English catalog, language switch, English pluralization/wording, stop/restart/new-install-token confirmation titles, the mobile responsive viewport/stacked-table layout, and the 1.1 version/agent-update wiring)
+- CLI tests: `panel/tests/test_nodeguard_cli.py` (37 tests; covering version comparison, config/env overrides, SQLite and agent summaries, access detection, GitHub release lookup and download fallbacks, safe archive extraction, source verification, database/code backup and restore, rollback on installer/version/service failure, `status`/`version`, color/TTY/ASCII output and argument parsing)
 
-**142 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel tests use `TestClient` and a temporary database and do not touch any real service.
+**179 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel and CLI tests use a temporary database, fake source archives and mocked installers/network calls and do not touch any real service or the network.
 
 Example on a server with a dedicated virtualenv:
 
@@ -609,7 +683,8 @@ PYTHONUTF8=1 ~/ng-venv/bin/python -m pytest agent/tests panel/tests -q
 ```
 nodeguard/
 ├── install.sh                  # interactive installer (GitHub or local): port, secret path, HTTP or domain+SSL, setup token
-├── install-panel.sh            # direct panel installer (systemd + venv + SQLite + --base-path/--setup-token)
+├── install-panel.sh            # direct panel installer (systemd + venv + SQLite + --base-path/--setup-token + /usr/local/bin/nodeguard)
+├── nodeguard                   # stdlib-only CLI installed as /usr/local/bin/nodeguard: update, status, version
 ├── README.md
 ├── .gitignore
 ├── agent/
@@ -630,7 +705,9 @@ nodeguard/
     │   ├── bootstrap.py        # database init, admin user or setup token (CLI)
     │   └── version.py          # PANEL_VERSION / AGENT_VERSION
     ├── static/                 # bilingual SPA (Persian/English): index.html, app.js (built-in EN catalog), styles.css, favicon, fonts
-    └── tests/test_panel.py
+    └── tests/
+        ├── test_panel.py
+        └── test_nodeguard_cli.py
 ```
 
 ---
@@ -645,3 +722,5 @@ nodeguard/
 - The agent never opens a listening port; it only makes outbound connections to the panel and initiates all requests itself.
 - The enroll token is single-use with an expiry and is invalidated after use.
 - Keep the database and its backups confidential, and prevent unauthorized users from accessing `/var/backups/nodeguard`.
+- **Updater trust and backups:** `nodeguard update` downloads releases over HTTPS from `github.com`/`codeload.github.com` (the same trust model as the `install.sh` one-liner), checks the archive layout and version, keeps backups readable only by root (backup folder mode 700, backup/log files mode 600), and never prints secrets. Run it only from an account you trust on the panel server; use `sudo nodeguard update` so the service files and `/var/lib/nodeguard` are updated with the correct ownership.
+- If you want to verify an update before applying it, run the read-only `sudo nodeguard update --check` first and review the release notes at the printed GitHub URL. The previous code and database remain in `/var/backups/nodeguard/` after every successful or rolled-back update.

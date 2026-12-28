@@ -125,6 +125,7 @@ fi
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ -f "${SRC_DIR}/panel/app/main.py" ]] || fail "panel source not found next to this script (${SRC_DIR}/panel/app/main.py). Run install-panel.sh from the nodeguard project directory."
 [[ -f "${SRC_DIR}/agent/agent.py" ]] || fail "agent source not found (${SRC_DIR}/agent/agent.py)"
+[[ -f "${SRC_DIR}/nodeguard" ]] || fail "nodeguard CLI source not found (${SRC_DIR}/nodeguard)"
 for bin in curl systemctl; do
     command -v "$bin" >/dev/null 2>&1 || fail "'$bin' is required but not installed"
 done
@@ -348,6 +349,10 @@ echo "The token is invalidated automatically once the admin account is created."
 TOKENEOF
 chmod 755 /usr/local/bin/nodeguard-setup-token
 
+# --- command-line updater: nodeguard update / status / version ------------ #
+log "installing the nodeguard CLI to /usr/local/bin/nodeguard ..."
+install -m 755 "${SRC_DIR}/nodeguard" /usr/local/bin/nodeguard
+
 # --- systemd service ------------------------------------------------------- #
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
@@ -439,6 +444,7 @@ elif [[ "$BOOT_STATE" == "USERS_EXIST" ]]; then
 fi
 echo " Bind:     ${BIND_HOST}:${BIND_PORT}"
 echo " Service:  systemctl status ${SERVICE_NAME}  |  journalctl -u ${SERVICE_NAME} -f"
+echo " Manage:   sudo nodeguard status  |  sudo nodeguard update"
 echo " Data:     ${DATA_DIR}"
 echo
 echo " Next: open the panel, go to 'Servers' -> 'Add server', and run the"

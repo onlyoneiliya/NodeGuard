@@ -1,0 +1,1510 @@
+#!/usr/bin/env python3
+"""NodeGuard command-line helper: update, status and version information.
+
+Installed as ``/usr/local/bin/nodeguard`` by ``install-panel.sh``.  Uses only
+the Python standard library (Python 3.8+ compatible) and is deliberately kept
+separate from the panel's virtualenv so it keeps working during an update.
+
+Usage:
+    sudo nodeguard update [--version REF] [--check] [--force]
+    sudo nodeguard status
+    nodeguard version
+    nodeguard --version
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import json
+import os
+import re
+import shlex
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+CLI_VERSION = "1.1"
+DEFAULT_REPO = "onlyoneiliya/NodeGuard"
+GITHUB_WEB = "https://github.com"
+GITHUB_API = "https://api.github.com"
+CADDY_BEGIN = "# BEGIN NODEGUARD MANAGED BLOCK"
+CADDY_END = "# END NODEGUARD MANAGED BLOCK"
+DEFAULT_APP_ROOT = "/opt/nodeguard"
+DEFAULT_ENV_FILE = "/etc/nodeguard/panel.env"
+DEFAULT_CADDYFILE = "/etc/caddy/Caddyfile"
+DEFAULT_BACKUP_DIR = "/var/backups/nodeguard"
+DEFAULT_SERVICE = "nodeguard-panel"
+DEFAULT_DATA_DIR = "/var/lib/nodeguard"
+MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+SYSTEMCTL_MISSING = "systemctl is not available"
+
+CODE_ITEMS = (
+    "panel/app",
+    "panel/static",
+    "panel/requirements.txt",
+    "agent/agent.py",
+    "agent/install-agent.sh",
+)
+
+
+class NodeGuardError(Exception):
+    """Base error for the NodeGuard CLI."""
+
+
+class UpdateError(NodeGuardError):
+    """A user-facing update/status error."""
+
+
+class ArchiveError(UpdateError):
+    """The downloaded archive is invalid or unsafe."""
+
+
+# --------------------------------------------------------------------------- #
+# Terminal output helpers
+# --------------------------------------------------------------------------- #
+
+
+def _is_tty(stream: Any) -> bool:
+    try:
+        return bool(stream.isatty())
+    except Exception:
+        return False
+
+
+def _stream_encoding(stream: Any) -> str:
+    return getattr(stream, "encoding", None) or "utf-8"
+
+
+def _can_encode(stream: Any, text: str) -> bool:
+    try:
+        text.encode(_stream_encoding(stream))
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+def _fmt_bytes(n: float) -> str:
+    value = float(max(0, int(n)))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            if unit == "B":
+                return "%d B" % int(value)
+            return "%.1f %s" % (value, unit)
+        value /= 1024.0
+    return "%d B" % int(n)
+
+
+_COLOR_CODES = {
+    "reset": "\033[0m",
+    "bold": "\033[1m",
+    "dim": "\033[2m",
+    "red": "\033[31m",
+    "green": "\033[32m",
+    "yellow": "\033[33m",
+    "cyan": "\033[36m",
+    "magenta": "\033[35m",
+}
+
+
+class UI:
+    """Small terminal UI: colors (TTY only, NO_COLOR aware), spinner, progress."""
+
+    def __init__(self, stream: Any = None, error_stream: Any = None, color: Optional[bool] = None):
+        self.stream = stream or sys.stdout
+        self.error_stream = error_stream or sys.stderr
+        glyphs = "✓✗⚠→•█░⠋"
+        self.unicode = _can_encode(self.stream, glyphs) and _can_encode(self.error_stream, glyphs)
+        if color is None:
+            color = (
+                _is_tty(self.stream)
+                and not os.environ.get("NO_COLOR")
+                and os.environ.get("TERM", "") != "dumb"
+            )
+        self.color = bool(color)
+        self.interactive = (
+            _is_tty(self.stream)
+            and os.environ.get("TERM", "") != "dumb"
+            and _is_tty(self.error_stream)
+        )
+
+    def paint(self, text: str, *styles: str) -> str:
+        if not self.color:
+            return text
+        prefix = "".join(_COLOR_CODES.get(style, "") for style in styles)
+        if not prefix:
+            return text
+        return prefix + text + _COLOR_CODES["reset"]
+
+    def glyph(self, name: str) -> str:
+        table = {
+            "ok": ("✓", "[ok]"),
+            "fail": ("✗", "[x]"),
+            "warn": ("⚠", "[!]"),
+            "arrow": ("→", "->"),
+            "bullet": ("•", "-"),
+        }
+        uni, ascii_ = table.get(name, ("", ""))
+        return uni if self.unicode else ascii_
+
+    def line(self, text: str = "", stream: Any = None) -> None:
+        print(text, file=stream or self.stream)
+
+    def ok(self, message: str) -> None:
+        self.line("%s %s" % (self.paint(self.glyph("ok"), "green", "bold"), message))
+
+    def warn(self, message: str) -> None:
+        self.line("%s %s" % (self.paint(self.glyph("warn"), "yellow", "bold"), message))
+
+    def info(self, message: str) -> None:
+        self.line("%s %s" % (self.paint(self.glyph("bullet"), "cyan"), message))
+
+    def error(self, message: str) -> None:
+        self.line("%s %s" % (self.paint(self.glyph("fail"), "red", "bold"), message), stream=self.error_stream)
+
+    def step(self, number: int, total: int, title: str) -> None:
+        tag = self.paint("[%d/%d]" % (number, total), "cyan", "bold")
+        self.line("%s %s" % (tag, self.paint(title, "bold")))
+
+    @contextlib.contextmanager
+    def spinner(self, message: str, done: Optional[str] = None) -> Iterator[None]:
+        """Show an animated spinner while the block runs (plain line if not a TTY)."""
+        if not self.interactive:
+            try:
+                yield
+            except BaseException:
+                raise
+            else:
+                if done:
+                    self.ok(done)
+            return
+
+        stop = threading.Event()
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if self.unicode else "|/-\\"
+        lock = threading.Lock()
+
+        def animate() -> None:
+            index = 0
+            while not stop.wait(0.09):
+                with lock:
+                    self.stream.write(
+                        "\r%s %s   " % (self.paint(frames[index % len(frames)], "cyan"), message)
+                    )
+                    self.stream.flush()
+                index += 1
+
+        thread = threading.Thread(target=animate, daemon=True)
+        thread.start()
+        try:
+            yield
+        except BaseException:
+            stop.set()
+            thread.join(timeout=1.0)
+            with lock:
+                self.stream.write("\r\033[2K")
+                self.stream.flush()
+            raise
+        else:
+            stop.set()
+            thread.join(timeout=1.0)
+            with lock:
+                self.stream.write("\r\033[2K")
+                self.stream.flush()
+            if done:
+                self.ok(done)
+
+
+class Progress:
+    """Single-line download progress bar (only animated on an interactive terminal)."""
+
+    def __init__(self, ui: UI, label: str):
+        self.ui = ui
+        self.label = label
+
+    def update(self, done: int, total: Optional[int] = None) -> None:
+        if not self.ui.interactive:
+            return
+        if total and total > 0:
+            fraction = min(1.0, float(done) / float(total))
+            width = 24
+            fill = int(fraction * width)
+            full, empty = ("█", "░") if self.ui.unicode else ("#", "-")
+            bar = full * fill + empty * (width - fill)
+            detail = "%s %5.1f%%  %s / %s" % (
+                bar,
+                fraction * 100.0,
+                _fmt_bytes(done),
+                _fmt_bytes(total),
+            )
+        else:
+            detail = "%s downloaded" % _fmt_bytes(done)
+        self.ui.stream.write(
+            "\r%s  %s\033[K" % (self.ui.paint(self.label, "bold"), detail)
+        )
+        self.ui.stream.flush()
+
+    def finish(self) -> None:
+        if self.ui.interactive:
+            self.ui.stream.write("\r\033[2K")
+            self.ui.stream.flush()
+
+
+# --------------------------------------------------------------------------- #
+# Configuration and local installation inspection
+# --------------------------------------------------------------------------- #
+
+
+def parse_env_file(path: Any) -> Dict[str, str]:
+    """Parse a KEY=VALUE environment file (comments, blank lines, quotes)."""
+    values: Dict[str, str] = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return values
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            values[key] = value
+    return values
+
+
+@dataclass
+class Config:
+    app_root: Path
+    env_file: Path
+    caddyfile: Path
+    backup_dir: Path
+    service: str
+    repo: str
+    panel_env: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def data_dir(self) -> Path:
+        return Path(self.panel_env.get("NODEGUARD_DATA_DIR") or DEFAULT_DATA_DIR)
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "nodeguard.db"
+
+    @property
+    def host(self) -> str:
+        return self.panel_env.get("NODEGUARD_HOST") or "0.0.0.0"
+
+    @property
+    def port(self) -> str:
+        return self.panel_env.get("NODEGUARD_PORT") or "8080"
+
+    @property
+    def base_path(self) -> str:
+        return self.panel_env.get("NODEGUARD_BASE_PATH", "")
+
+
+def load_config(environ: Optional[Dict[str, str]] = None) -> Config:
+    env = os.environ if environ is None else environ
+    env_file = Path(env.get("NODEGUARD_ENV_FILE") or DEFAULT_ENV_FILE)
+    return Config(
+        app_root=Path(env.get("NODEGUARD_APP_ROOT") or DEFAULT_APP_ROOT),
+        env_file=env_file,
+        caddyfile=Path(env.get("NODEGUARD_CADDYFILE") or DEFAULT_CADDYFILE),
+        backup_dir=Path(env.get("NODEGUARD_BACKUP_DIR") or DEFAULT_BACKUP_DIR),
+        service=env.get("NODEGUARD_SERVICE") or DEFAULT_SERVICE,
+        repo=env.get("NODEGUARD_REPO") or DEFAULT_REPO,
+        panel_env=parse_env_file(env_file),
+    )
+
+
+def _find_version_constant(text: str, name: str) -> Optional[str]:
+    match = re.search(
+        r"^\s*%s\s*=\s*[\"']([^\"']+)[\"']" % re.escape(name), text, re.MULTILINE
+    )
+    return match.group(1).strip() if match else None
+
+
+def read_version_constants(version_file: Any) -> Tuple[Optional[str], Optional[str]]:
+    try:
+        text = Path(version_file).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, None
+    return (
+        _find_version_constant(text, "PANEL_VERSION"),
+        _find_version_constant(text, "AGENT_VERSION"),
+    )
+
+
+def read_installed_versions(app_root: Any) -> Tuple[Optional[str], Optional[str]]:
+    return read_version_constants(Path(app_root) / "panel" / "app" / "version.py")
+
+
+def detect_access(cfg: Config) -> Dict[str, str]:
+    """Detect how the panel is exposed: domain (Caddy managed block), proxy or HTTP."""
+    domain = ""
+    try:
+        lines = cfg.caddyfile.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    in_block = False
+    for raw in lines:
+        line = raw.strip()
+        if line == CADDY_BEGIN:
+            in_block = True
+            continue
+        if line == CADDY_END:
+            in_block = False
+            continue
+        if not in_block or not line or line.startswith("#"):
+            continue
+        candidate = line.split("{", 1)[0].strip()
+        if candidate:
+            if "://" in candidate:
+                candidate = candidate.split("://", 1)[1]
+            domain = candidate.split()[0].split("/", 1)[0].strip()
+            break
+    if domain:
+        return {
+            "mode": "domain",
+            "domain": domain,
+            "label": "Domain + HTTPS (%s)" % domain,
+        }
+    if cfg.host in ("127.0.0.1", "::1", "localhost"):
+        return {
+            "mode": "proxy",
+            "domain": "",
+            "label": "Reverse proxy (bound to %s)" % cfg.host,
+        }
+    return {"mode": "http", "domain": "", "label": "Direct HTTP"}
+
+
+def _readonly_uri(path: Path) -> str:
+    posix = path.resolve().as_posix()
+    if not posix.startswith("/"):
+        posix = "/" + posix
+    return "file://" + urllib.parse.quote(posix, safe="/:") + "?mode=ro"
+
+
+def read_db_info(cfg: Config) -> Dict[str, Any]:
+    """Read public_url and server/agent rows from SQLite without modifying it."""
+    info: Dict[str, Any] = {"exists": False, "public_url": "", "servers": [], "error": ""}
+    db_path = cfg.db_path
+    try:
+        db_path.stat()
+    except FileNotFoundError:
+        return info
+    except OSError as exc:
+        # The database usually lives in a root/service-only directory (750):
+        # running `nodeguard status` without sudo cannot inspect it.
+        info["exists"] = True
+        info["error"] = str(exc)
+        return info
+    info["exists"] = True
+    conn = None
+    try:
+        conn = sqlite3.connect(_readonly_uri(db_path), uri=True, timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'public_url'").fetchone()
+            if row is not None:
+                info["public_url"] = str(row[0] or "")
+        except sqlite3.Error:
+            pass
+        try:
+            rows = conn.execute(
+                "SELECT name, agent_version, agent_token_hash, last_seen, push_interval FROM servers"
+            ).fetchall()
+            for row in rows:
+                info["servers"].append(
+                    {
+                        "name": str(row["name"] or ""),
+                        "enrolled": row["agent_token_hash"] is not None,
+                        "agent_version": str(row["agent_version"] or ""),
+                        "last_seen": int(row["last_seen"] or 0),
+                        "push_interval": int(row["push_interval"] or 10),
+                    }
+                )
+        except sqlite3.Error as exc:
+            info["error"] = str(exc)
+    except sqlite3.Error as exc:
+        info["error"] = str(exc)
+    finally:
+        if conn is not None:
+            conn.close()
+    return info
+
+
+def agent_summary(
+    servers: List[Dict[str, Any]], current_version: str, now: Optional[int] = None
+) -> Dict[str, Any]:
+    """Summarize enrolled agents relative to the agent version shipped with the panel."""
+    now_ts = int(time.time()) if now is None else int(now)
+    pending = 0
+    enrolled: List[Dict[str, Any]] = []
+    online = 0
+    for server in servers:
+        if not server.get("enrolled"):
+            pending += 1
+            continue
+        enrolled.append(server)
+        last_seen = int(server.get("last_seen") or 0)
+        interval = int(server.get("push_interval") or 10)
+        if last_seen > 0 and now_ts - last_seen <= max(30, interval * 4 + 10):
+            online += 1
+    outdated = [s for s in enrolled if (s.get("agent_version") or "") != current_version]
+    versions: Dict[str, int] = {}
+    for server in enrolled:
+        version = server.get("agent_version") or "unknown"
+        versions[version] = versions.get(version, 0) + 1
+    return {
+        "total": len(enrolled),
+        "online": online,
+        "pending": pending,
+        "up_to_date": len(enrolled) - len(outdated),
+        "outdated": len(outdated),
+        "outdated_names": [str(s.get("name") or "") for s in outdated],
+        "versions": versions,
+    }
+
+
+def agent_reminder_text(summary: Dict[str, Any], current_version: str) -> Tuple[str, bool]:
+    """Return (message, is_warning) for the agent status reminder."""
+    total = int(summary.get("total") or 0)
+    pending = int(summary.get("pending") or 0)
+    outdated = int(summary.get("outdated") or 0)
+    if total == 0:
+        if pending:
+            return ("No agents enrolled yet (%d server(s) waiting for agent installation)." % pending, False)
+        return ("No agents enrolled yet.", False)
+    if outdated == 0:
+        return ("All %d enrolled agent(s) are on %s." % (total, current_version), False)
+    versions = summary.get("versions") or {}
+    parts = ", ".join(
+        "%s: %d" % (version, count)
+        for version, count in sorted(versions.items(), key=lambda item: str(item[0]))
+    )
+    detail = " (%s)" % parts if parts else ""
+    return (
+        "%d of %d enrolled agent(s) are not on %s yet%s. Open each server in the panel and click 'Update agent'."
+        % (outdated, total, current_version, detail),
+        True,
+    )
+
+
+def display_url(cfg: Config, public_url: str) -> str:
+    if public_url:
+        return public_url.rstrip("/") if public_url != "/" else public_url
+    base = cfg.base_path or ""
+    access = detect_access(cfg)
+    if access["mode"] == "domain":
+        return "https://%s%s" % (access["domain"], base)
+    return "http://127.0.0.1:%s%s (public URL not set)" % (cfg.port, base)
+
+
+# --------------------------------------------------------------------------- #
+# Versions, releases, download and archive safety
+# --------------------------------------------------------------------------- #
+
+
+def parse_version(value: Optional[str]) -> Optional[Tuple[int, ...]]:
+    """Parse numeric versions like v1.2, 1.10.0 or 1.2.0-rc1 for comparison."""
+    if not value:
+        return None
+    text = str(value).strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    match = re.match(r"^(\d+(?:\.\d+)*)(?:$|[-+._])", text)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def compare_versions(left: Optional[str], right: Optional[str]) -> Optional[int]:
+    """Return -1/0/1, or None if either value is not a numeric version."""
+    a = parse_version(left)
+    b = parse_version(right)
+    if a is None or b is None:
+        return None
+    length = max(len(a), len(b))
+    a = a + (0,) * (length - len(a))
+    b = b + (0,) * (length - len(b))
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+
+@dataclass
+class Release:
+    tag: str
+    html_url: str = ""
+    name: str = ""
+    published_at: str = ""
+
+
+def release_for_ref(repo: str, ref: str) -> Release:
+    encoded = urllib.parse.quote(ref, safe="/")
+    if parse_version(ref) is not None:
+        url = "%s/%s/releases/tag/%s" % (GITHUB_WEB, repo, urllib.parse.quote(ref, safe=""))
+    else:
+        url = "%s/%s/tree/%s" % (GITHUB_WEB, repo, encoded)
+    return Release(tag=ref, html_url=url)
+
+
+def fetch_latest_release(repo: str, opener: Any = None, timeout: float = 15.0) -> Release:
+    """Find the latest GitHub release via the API, falling back to the releases/latest redirect."""
+    open_fn = opener or urllib.request.urlopen
+    headers = {
+        "User-Agent": "nodeguard/%s" % CLI_VERSION,
+        "Accept": "application/vnd.github+json",
+    }
+    api_url = "%s/repos/%s/releases/latest" % (GITHUB_API, repo)
+    api_error = ""
+    try:
+        request = urllib.request.Request(api_url, headers=headers)
+        with open_fn(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        tag = str(payload.get("tag_name") or "").strip()
+        if tag:
+            html_url = str(payload.get("html_url") or "") or "%s/%s/releases/tag/%s" % (
+                GITHUB_WEB,
+                repo,
+                urllib.parse.quote(tag, safe=""),
+            )
+            return Release(
+                tag=tag,
+                html_url=html_url,
+                name=str(payload.get("name") or ""),
+                published_at=str(payload.get("published_at") or ""),
+            )
+        api_error = "release JSON has no tag_name"
+    except Exception as exc:  # network errors, rate limits, bad JSON, ...
+        api_error = str(exc) or exc.__class__.__name__
+
+    web_url = "%s/%s/releases/latest" % (GITHUB_WEB, repo)
+    try:
+        request = urllib.request.Request(
+            web_url, headers={"User-Agent": "nodeguard/%s" % CLI_VERSION}
+        )
+        with open_fn(request, timeout=timeout) as response:
+            final_url = str(getattr(response, "geturl", lambda: web_url)())
+            match = re.search(r"/releases/tag/([^/?#]+)", final_url)
+            if match:
+                tag = urllib.parse.unquote(match.group(1))
+            else:
+                body = response.read().decode("utf-8", errors="replace")
+                match = re.search(r"/releases/tag/([^/?#\"'<> ]+)", body)
+                tag = urllib.parse.unquote(match.group(1)) if match else ""
+        if not tag:
+            raise UpdateError("latest release tag not found on GitHub")
+        return Release(
+            tag=tag,
+            html_url="%s/%s/releases/tag/%s" % (GITHUB_WEB, repo, urllib.parse.quote(tag, safe="")),
+        )
+    except Exception as exc:
+        raise UpdateError(
+            "Could not find the latest NodeGuard release for %s. "
+            "Check the server's internet connection and try again "
+            "(GitHub API: %s; releases page: %s)." % (repo, api_error, exc)
+        ) from exc
+
+
+def archive_urls(repo: str, ref: str) -> List[str]:
+    encoded = urllib.parse.quote(str(ref), safe="/")
+    return [
+        "https://codeload.github.com/%s/tar.gz/%s" % (repo, encoded),
+        "%s/%s/archive/refs/tags/%s.tar.gz" % (GITHUB_WEB, repo, encoded),
+        "%s/%s/archive/refs/heads/%s.tar.gz" % (GITHUB_WEB, repo, encoded),
+    ]
+
+
+def _download_url(
+    url: str,
+    dest_path: Path,
+    progress: Optional[Progress] = None,
+    opener: Any = None,
+    timeout: float = 60.0,
+) -> None:
+    open_fn = opener or urllib.request.urlopen
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "nodeguard/%s" % CLI_VERSION,
+            "Accept": "application/octet-stream",
+        },
+    )
+    with open_fn(request, timeout=timeout) as response:
+        total: Optional[int] = None
+        headers = getattr(response, "headers", None)
+        if headers is not None and hasattr(headers, "get"):
+            raw_length = headers.get("Content-Length")
+            try:
+                if raw_length is not None and str(raw_length).strip().isdigit():
+                    total = int(str(raw_length).strip())
+            except (TypeError, ValueError):
+                total = None
+        if total is not None and total > MAX_DOWNLOAD_BYTES:
+            raise UpdateError(
+                "Download is too large (%s; limit %s)." % (_fmt_bytes(total), _fmt_bytes(MAX_DOWNLOAD_BYTES))
+            )
+        done = 0
+        with open(dest_path, "wb") as handle:
+            while True:
+                chunk = response.read(64 * 1024)
+                if not chunk:
+                    break
+                done += len(chunk)
+                if done > MAX_DOWNLOAD_BYTES:
+                    raise UpdateError(
+                        "Download exceeded the %s safety limit." % _fmt_bytes(MAX_DOWNLOAD_BYTES)
+                    )
+                handle.write(chunk)
+                if progress is not None:
+                    progress.update(done, total)
+        if total is not None and done != total:
+            raise UpdateError("Incomplete download (%d of %d bytes)." % (done, total))
+
+
+def download_archive(
+    repo: str,
+    ref: str,
+    dest_path: Any,
+    progress: Optional[Progress] = None,
+    opener: Any = None,
+) -> Path:
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    errors: List[str] = []
+    for url in archive_urls(repo, ref):
+        try:
+            _download_url(url, dest, progress=progress, opener=opener)
+            return dest
+        except Exception as exc:
+            errors.append("%s: %s" % (url, exc))
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+    detail = errors[-1] if errors else "no download URL"
+    raise UpdateError(
+        "Could not download NodeGuard %s from %s (%s). Check the connection and the version name."
+        % (ref, repo, detail)
+    )
+
+
+def safe_extract_archive(archive_path: Any, dest_dir: Any, max_bytes: int = MAX_DOWNLOAD_BYTES) -> Path:
+    """Extract a GitHub tar.gz archive, stripping its single top-level folder.
+
+    Rejects absolute paths, ``..`` traversal, links, device files, duplicate
+    entries, multiple top-level directories and oversized archives.
+    """
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    try:
+        archive = tarfile.open(str(archive_path), "r:gz")
+    except (tarfile.TarError, OSError) as exc:
+        raise ArchiveError("Downloaded file is not a valid .tar.gz archive (%s)." % exc) from exc
+
+    entries: List[Tuple[tarfile.TarInfo, Path]] = []
+    seen: set = set()
+    total = 0
+    top: Optional[str] = None
+    try:
+        with archive:
+            for member in archive.getmembers():
+                raw_name = member.name
+                if not raw_name or "\x00" in raw_name or "\\" in raw_name:
+                    raise ArchiveError("Unsafe path in archive: %r" % raw_name)
+                path = PurePosixPath(raw_name)
+                if path.is_absolute() or any(
+                    part in ("", ".", "..") or ":" in part for part in path.parts
+                ):
+                    raise ArchiveError("Unsafe path in archive: %r" % raw_name)
+                if not path.parts:
+                    continue
+                if top is None:
+                    top = path.parts[0]
+                elif path.parts[0] != top:
+                    raise ArchiveError("Unexpected archive layout (multiple top-level directories).")
+                if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                    raise ArchiveError("Archive contains an unsupported entry: %r" % raw_name)
+                if not (member.isfile() or member.isdir()):
+                    raise ArchiveError("Archive contains an unsupported entry: %r" % raw_name)
+                if len(path.parts) == 1:
+                    continue  # the top-level folder itself
+                relative = PurePosixPath(*path.parts[1:])
+                target = dest_resolved.joinpath(*relative.parts)
+                try:
+                    target.relative_to(dest_resolved)
+                except ValueError as exc:
+                    raise ArchiveError("Unsafe path in archive: %r" % raw_name) from exc
+                if member.isfile():
+                    key = str(target).lower() if os.name == "nt" else str(target)
+                    if key in seen:
+                        raise ArchiveError("Duplicate file in archive: %r" % raw_name)
+                    seen.add(key)
+                    total += int(member.size or 0)
+                    if total > max_bytes:
+                        raise ArchiveError("Archive is too large to extract safely.")
+                entries.append((member, target))
+            if not entries:
+                raise ArchiveError("Archive is empty.")
+            for member, target in entries:
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = archive.extractfile(member)
+                if source is None:
+                    raise ArchiveError("Could not read archive entry: %r" % member.name)
+                with source, open(target, "wb") as handle:
+                    shutil.copyfileobj(source, handle, 64 * 1024)
+                os.chmod(target, 0o755 if (member.mode & 0o111) else 0o644)
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        if isinstance(exc, ArchiveError):
+            raise
+        raise ArchiveError("Could not extract the downloaded archive (%s)." % exc) from exc
+    return dest
+
+
+def verify_extracted_source(src_dir: Any, expected_version: Optional[str] = None) -> Dict[str, Optional[str]]:
+    src = Path(src_dir)
+    required = (
+        "install-panel.sh",
+        "panel/app/main.py",
+        "panel/app/version.py",
+        "agent/agent.py",
+    )
+    for relative in required:
+        if not (src / relative).is_file():
+            raise UpdateError("Downloaded source is incomplete (missing %s)." % relative)
+    panel_version, agent_version = read_version_constants(src / "panel" / "app" / "version.py")
+    if not panel_version:
+        raise UpdateError("Downloaded source does not declare PANEL_VERSION.")
+    if expected_version is not None and compare_versions(panel_version, expected_version) != 0:
+        raise UpdateError(
+            "Downloaded source reports panel version %s, expected %s."
+            % (panel_version, expected_version)
+        )
+    return {"panel": panel_version, "agent": agent_version}
+
+
+# --------------------------------------------------------------------------- #
+# Backups, installer invocation and rollback
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class BackupSet:
+    stamp: str
+    code_backup: Path
+    db_backup: Optional[Path]
+    log_file: Path
+
+
+def new_stamp(backup_dir: Any) -> str:
+    directory = Path(backup_dir)
+    base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    stamp = base
+    suffix = 2
+    while any(
+        (directory / name).exists()
+        for name in (
+            "code-pre-update-%s.tar.gz" % stamp,
+            "nodeguard-pre-update-%s.db" % stamp,
+            "update-%s.log" % stamp,
+        )
+    ):
+        stamp = "%s-%d" % (base, suffix)
+        suffix += 1
+    return stamp
+
+
+def _backup_filter(info: tarfile.TarInfo) -> Optional[tarfile.TarInfo]:
+    parts = PurePosixPath(info.name).parts
+    if "__pycache__" in parts or info.name.endswith((".pyc", ".pyo")):
+        return None
+    return info
+
+
+def backup_code(app_root: Any, archive_path: Any) -> Path:
+    root = Path(app_root)
+    archive = Path(archive_path)
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    added = 0
+    with tarfile.open(str(archive), "w:gz") as bundle:
+        for relative in CODE_ITEMS:
+            source = root / relative
+            if not source.exists():
+                continue
+            bundle.add(str(source), arcname=relative, recursive=True, filter=_backup_filter)
+            added += 1
+    if added == 0:
+        raise UpdateError("No NodeGuard files found to back up under %s." % root)
+    try:
+        os.chmod(archive, 0o600)
+    except OSError:
+        pass
+    return archive
+
+
+def backup_database(db_path: Any, backup_path: Any) -> Path:
+    """Consistent SQLite online backup (safe while the panel is running)."""
+    source_path = Path(db_path)
+    target_path = Path(backup_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        source = sqlite3.connect(str(source_path), timeout=15)
+    except sqlite3.Error as exc:
+        raise UpdateError("Could not open the panel database %s: %s" % (source_path, exc)) from exc
+    try:
+        target = sqlite3.connect(str(target_path))
+        try:
+            with target:
+                source.backup(target)
+        finally:
+            target.close()
+    except sqlite3.Error as exc:
+        raise UpdateError("Could not back up the panel database: %s" % exc) from exc
+    finally:
+        source.close()
+    try:
+        os.chmod(target_path, 0o600)
+    except OSError:
+        pass
+    return target_path
+
+
+def create_backups(cfg: Config, stamp: Optional[str] = None) -> BackupSet:
+    backup_dir = Path(cfg.backup_dir)
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(backup_dir, 0o700)
+    except OSError as exc:
+        raise UpdateError("Could not prepare backup directory %s: %s" % (backup_dir, exc)) from exc
+    stamp = stamp or new_stamp(backup_dir)
+    code_path = backup_dir / ("code-pre-update-%s.tar.gz" % stamp)
+    log_file = backup_dir / ("update-%s.log" % stamp)
+    try:
+        backup_code(cfg.app_root, code_path)
+    except OSError as exc:
+        raise UpdateError("Could not back up the current code: %s" % exc) from exc
+    db_backup: Optional[Path] = None
+    if cfg.db_path.exists():
+        db_backup = backup_dir / ("nodeguard-pre-update-%s.db" % stamp)
+        try:
+            backup_database(cfg.db_path, db_backup)
+        except Exception:
+            for leftover in (db_backup, Path(str(db_backup) + "-journal")):
+                try:
+                    leftover.unlink()
+                except OSError:
+                    pass
+            raise
+    return BackupSet(stamp=stamp, code_backup=code_path, db_backup=db_backup, log_file=log_file)
+
+
+def restore_code(app_root: Any, archive_path: Any) -> None:
+    """Restore panel/app, panel/static, requirements and agent files from a code backup."""
+    root = Path(app_root)
+    root.mkdir(parents=True, exist_ok=True)
+    root_resolved = root.resolve()
+    for relative in ("panel/app", "panel/static"):
+        current = root / relative
+        if current.is_symlink() or current.is_file():
+            current.unlink()
+        elif current.exists():
+            shutil.rmtree(current)
+    with tarfile.open(str(archive_path), "r:gz") as bundle:
+        seen: set = set()
+        for member in bundle.getmembers():
+            raw_name = member.name
+            if not raw_name or "\x00" in raw_name or "\\" in raw_name:
+                raise ArchiveError("Unsafe path in code backup: %r" % raw_name)
+            path = PurePosixPath(raw_name)
+            if path.is_absolute() or any(
+                part in ("", ".", "..") or ":" in part for part in path.parts
+            ):
+                raise ArchiveError("Unsafe path in code backup: %r" % raw_name)
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                raise ArchiveError("Unsupported entry in code backup: %r" % raw_name)
+            if not (member.isfile() or member.isdir()):
+                raise ArchiveError("Unsupported entry in code backup: %r" % raw_name)
+            if not path.parts or path.parts[0] not in ("panel", "agent"):
+                raise ArchiveError("Unexpected entry in code backup: %r" % raw_name)
+            target = root_resolved.joinpath(*path.parts)
+            try:
+                target.relative_to(root_resolved)
+            except ValueError as exc:
+                raise ArchiveError("Unsafe path in code backup: %r" % raw_name) from exc
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            key = str(target).lower() if os.name == "nt" else str(target)
+            if key in seen:
+                raise ArchiveError("Duplicate entry in code backup: %r" % raw_name)
+            seen.add(key)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = bundle.extractfile(member)
+            if source is None:
+                raise ArchiveError("Could not read code backup entry: %r" % raw_name)
+            with source, open(target, "wb") as handle:
+                shutil.copyfileobj(source, handle, 64 * 1024)
+            os.chmod(target, 0o755 if (member.mode & 0o111) else 0o644)
+
+
+def restore_database(db_backup: Any, db_path: Any, original_stat: Optional[os.stat_result]) -> None:
+    target = Path(db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(target) + suffix)
+        try:
+            sidecar.unlink()
+        except FileNotFoundError:
+            pass
+    shutil.copyfile(str(db_backup), str(target))
+    if original_stat is not None:
+        try:
+            os.chmod(target, stat.S_IMODE(original_stat.st_mode) or 0o640)
+        except OSError:
+            pass
+        chown = getattr(os, "chown", None)
+        if chown is not None:
+            try:
+                chown(target, original_stat.st_uid, original_stat.st_gid)
+            except OSError:
+                pass
+
+
+def unit_name(service: str) -> str:
+    return service if service.endswith(".service") else service + ".service"
+
+
+def systemctl(action: str, service: str) -> Tuple[bool, str]:
+    unit = unit_name(service)
+    try:
+        proc = subprocess.run(
+            ["systemctl", action, unit],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=90,
+        )
+    except FileNotFoundError:
+        return False, SYSTEMCTL_MISSING
+    except subprocess.TimeoutExpired:
+        return False, "systemctl %s timed out" % action
+    except OSError as exc:
+        return False, str(exc)
+    return proc.returncode == 0, (proc.stdout or "").strip()
+
+
+def service_is_active(service: str) -> Optional[bool]:
+    """True if active, False if inactive/failed, None if systemctl is unavailable."""
+    ok, output = systemctl("is-active", service)
+    if not ok and output == SYSTEMCTL_MISSING:
+        return None
+    return ok
+
+
+def build_installer_command(cfg: Config, src_dir: Any, public_url: str = "") -> List[str]:
+    command = [
+        "bash",
+        str(Path(src_dir) / "install-panel.sh"),
+        "--host",
+        str(cfg.host),
+        "--port",
+        str(cfg.port),
+        "--base-path",
+        str(cfg.base_path),
+        "--setup-token",
+        "--setup-ttl",
+        "900",
+    ]
+    if public_url:
+        command += ["--public-url", public_url]
+    return command
+
+
+def run_installer(cfg: Config, src_dir: Any, public_url: str, log_path: Any) -> Tuple[bool, int]:
+    command = build_installer_command(cfg, src_dir, public_url)
+    log = Path(log_path)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w", encoding="utf-8") as handle:
+        handle.write("NodeGuard update installer command:\n  %s\n\n" % " ".join(shlex.quote(p) for p in command))
+        handle.flush()
+        env = os.environ.copy()
+        env.setdefault("PYTHONUNBUFFERED", "1")
+        try:
+            proc = subprocess.run(
+                command,
+                cwd=str(src_dir),
+                stdin=subprocess.DEVNULL,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                env=env,
+            )
+            code = int(proc.returncode)
+        except FileNotFoundError as exc:
+            handle.write("\n[error] %s\n" % exc)
+            code = 127
+        except OSError as exc:
+            handle.write("\n[error] %s\n" % exc)
+            code = 126
+        handle.write("\n[installer exit code: %d]\n" % code)
+    try:
+        os.chmod(log, 0o600)
+    except OSError:
+        pass
+    return code == 0, code
+
+
+def rollback_update(cfg: Config, backups: BackupSet, original_db_stat: Optional[os.stat_result]) -> List[str]:
+    """Stop the service, restore code + database and start the old service again."""
+    errors: List[str] = []
+    systemctl("stop", cfg.service)  # best effort; the unit may already be stopped
+    try:
+        restore_code(cfg.app_root, backups.code_backup)
+    except Exception as exc:
+        errors.append("code restore failed: %s" % exc)
+    if backups.db_backup is not None:
+        try:
+            restore_database(backups.db_backup, cfg.db_path, original_db_stat)
+        except Exception as exc:
+            errors.append("database restore failed: %s" % exc)
+    ok, output = systemctl("start", cfg.service)
+    if not ok:
+        errors.append("service start failed: %s" % (output or "systemctl start failed"))
+    return errors
+
+
+def tail_file(path: Any, lines: int = 14) -> List[str]:
+    try:
+        content = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return content[-lines:]
+
+
+# --------------------------------------------------------------------------- #
+# Commands
+# --------------------------------------------------------------------------- #
+
+
+def ensure_root() -> None:
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is not None and geteuid() != 0:
+        raise UpdateError("NodeGuard update must be run as root. Try: sudo nodeguard update")
+
+
+def validate_update_settings(cfg: Config) -> None:
+    if not cfg.env_file.is_file():
+        raise UpdateError(
+            "Panel settings file not found: %s. Is NodeGuard installed on this server?" % cfg.env_file
+        )
+    port = str(cfg.port).strip()
+    if not port.isdigit() or not (1 <= int(port) <= 65535):
+        raise UpdateError("Invalid panel port in %s: %r" % (cfg.env_file, cfg.port))
+    if not str(cfg.host).strip():
+        raise UpdateError("Invalid panel bind address in %s." % cfg.env_file)
+
+
+def _report_update_failure(
+    ui: UI,
+    cfg: Config,
+    backups: Optional[BackupSet],
+    original_db_stat: Optional[os.stat_result],
+    current_version: str,
+    installer_started: bool,
+    message: str,
+) -> None:
+    ui.error(message)
+    if backups is not None and installer_started and backups.log_file.exists():
+        tail = tail_file(backups.log_file, 14)
+        if tail:
+            ui.line("  --- installer log (last lines) ---", stream=ui.error_stream)
+            for item in tail:
+                ui.line("  | %s" % item, stream=ui.error_stream)
+    if backups is not None and installer_started:
+        ui.line()
+        with ui.spinner("Rolling back to the previous version"):
+            rollback_errors = rollback_update(cfg, backups, original_db_stat)
+        if not rollback_errors:
+            ui.ok("Rolled back to NodeGuard %s; database and settings are unchanged." % current_version)
+        else:
+            ui.error("Automatic rollback did not complete:")
+            for item in rollback_errors:
+                ui.line("  - %s" % item, stream=ui.error_stream)
+            ui.line("  Restore manually from the backup files listed below.", stream=ui.error_stream)
+        ui.line("  Backups: %s%s" % (
+            backups.db_backup if backups.db_backup is not None else "(no database backup)",
+            (", %s" % backups.code_backup) if backups.code_backup else "",
+        ), stream=ui.error_stream)
+        if backups.log_file.exists():
+            ui.line("  Installer log: %s" % backups.log_file, stream=ui.error_stream)
+
+
+def cmd_update(args: argparse.Namespace, ui: Optional[UI] = None) -> int:
+    ui = ui or UI(color=False if getattr(args, "no_color", False) else None)
+    cfg = load_config()
+    current, current_agent = read_installed_versions(cfg.app_root)
+    if not current:
+        ui.error(
+            "NodeGuard panel is not installed at %s (missing panel/app/version.py)." % cfg.app_root
+        )
+        return 1
+
+    ui.line(ui.paint("NodeGuard updater", "bold", "cyan"))
+    ui.line("  Installed: %s  (%s)" % (ui.paint(current, "green", "bold"), cfg.app_root))
+
+    try:
+        if args.version:
+            target = release_for_ref(cfg.repo, args.version)
+        else:
+            with ui.spinner("Checking GitHub for the latest release"):
+                target = fetch_latest_release(cfg.repo)
+    except UpdateError as exc:
+        ui.error(str(exc))
+        return 1
+
+    ui.line("  Target:    %s%s" % (
+        ui.paint(target.tag, "cyan", "bold"),
+        ("  %s" % target.html_url) if target.html_url else "",
+    ))
+
+    # relation = sign(installed - target): -1 installed older (upgrade),
+    # 0 same version, +1 installed newer (downgrade).
+    relation = compare_versions(current, target.tag)
+    if args.check:
+        if relation == 0:
+            ui.ok("NodeGuard %s is already up to date." % current)
+        elif relation is not None and relation < 0:
+            ui.warn("Update available: %s %s %s" % (current, ui.glyph("arrow"), target.tag))
+            ui.line("  Run: sudo nodeguard update")
+        elif relation is not None and relation > 0:
+            ui.info(
+                "Installed %s is newer than the latest release %s." % (current, target.tag)
+            )
+        else:
+            ui.info(
+                "Installed panel is %s; target ref %s is not a numeric release, so versions cannot be compared."
+                % (current, target.tag)
+            )
+        if target.html_url:
+            ui.line("  Release: %s" % target.html_url)
+        return 0
+    if relation == 0 and not args.force:
+        ui.ok("NodeGuard %s is already up to date." % current)
+        if target.html_url:
+            ui.line("  Release: %s" % target.html_url)
+        return 0
+    if relation is not None and relation > 0 and not args.force:
+        ui.error(
+            "Installed version %s is newer than %s; refusing to downgrade. "
+            "Use --force to reinstall or downgrade." % (current, target.tag)
+        )
+        return 1
+
+    backups: Optional[BackupSet] = None
+    original_db_stat: Optional[os.stat_result] = None
+    installer_started = False
+    tmpdir: Optional[Path] = None
+
+    try:
+        ensure_root()
+        validate_update_settings(cfg)
+
+        tmpdir = Path(tempfile.mkdtemp(prefix="nodeguard-update-"))
+        archive = tmpdir / "nodeguard.tar.gz"
+        src_dir = tmpdir / "src"
+
+        ui.line()
+        ui.step(1, 4, "Downloading NodeGuard %s" % target.tag)
+        progress = Progress(ui, "Downloading %s" % target.tag)
+        try:
+            download_archive(cfg.repo, target.tag, archive, progress=progress)
+        finally:
+            progress.finish()
+        ui.ok("Downloaded %s (%s)" % (target.tag, _fmt_bytes(archive.stat().st_size)))
+        expected_version = target.tag if parse_version(target.tag) is not None else None
+        with ui.spinner("Extracting and verifying source archive"):
+            safe_extract_archive(archive, src_dir)
+            source_versions = verify_extracted_source(src_dir, expected_version)
+        ui.ok(
+            "Source verified (panel %s, agent %s)"
+            % (source_versions.get("panel") or "?", source_versions.get("agent") or "?")
+        )
+
+        ui.step(2, 4, "Backing up database and current code")
+        original_db_stat = cfg.db_path.stat() if cfg.db_path.exists() else None
+        with ui.spinner("Creating database and code backups"):
+            backups = create_backups(cfg)
+        if backups.db_backup is not None:
+            ui.ok("Database backup: %s" % backups.db_backup)
+        else:
+            ui.ok("No existing database found; nothing to back up.")
+        ui.ok("Code backup: %s" % backups.code_backup)
+
+        public_url = read_db_info(cfg).get("public_url", "") or ""
+        ui.step(3, 4, "Installing NodeGuard %s" % target.tag)
+        installer_started = True
+        with ui.spinner("Running installer (admin password, secret path and data are kept)"):
+            install_ok, exit_code = run_installer(cfg, src_dir, public_url, backups.log_file)
+        if not install_ok:
+            raise UpdateError(
+                "Installer failed with exit code %d. See log: %s" % (exit_code, backups.log_file)
+            )
+        ui.ok("Installer finished (log: %s)" % backups.log_file)
+
+        ui.step(4, 4, "Verifying the new installation")
+        with ui.spinner("Verifying installed version and service"):
+            new_panel, new_agent = read_installed_versions(cfg.app_root)
+            if not new_panel:
+                raise UpdateError("Verification failed: panel version file is missing after update.")
+            if parse_version(target.tag) is not None:
+                if compare_versions(new_panel, target.tag) != 0:
+                    raise UpdateError(
+                        "Verification failed: installed panel reports %s, expected %s."
+                        % (new_panel, target.tag)
+                    )
+            active = service_is_active(cfg.service)
+            if active is False:
+                raise UpdateError(
+                    "Verification failed: service %s is not active after update." % unit_name(cfg.service)
+                )
+        ui.ok(
+            "Panel %s verified; service is %s."
+            % (new_panel, "active" if active is True else "running (systemctl status unavailable)")
+        )
+
+    except (UpdateError, KeyboardInterrupt) as exc:
+        cancelled = isinstance(exc, KeyboardInterrupt)
+        message = "Update cancelled." if cancelled else str(exc)
+        _report_update_failure(
+            ui, cfg, backups, original_db_stat, current, installer_started, message
+        )
+        return 130 if cancelled else 1
+    except Exception as exc:  # keep the rollback guarantee even for unexpected errors
+        _report_update_failure(
+            ui, cfg, backups, original_db_stat, current, installer_started,
+            "Unexpected error: %s" % exc,
+        )
+        return 1
+    finally:
+        if tmpdir is not None:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+    assert backups is not None
+    current_agent_version = new_agent or current_agent or ""
+    ui.line()
+    ui.line(ui.paint("Update complete", "green", "bold") + ": NodeGuard %s %s %s" % (
+        current, ui.glyph("arrow"), new_panel
+    ))
+    ui.line("  Panel URL:     %s" % display_url(cfg, public_url))
+    ui.line("  Service:       %s" % unit_name(cfg.service))
+    ui.line("  Database:      %s (preserved)" % cfg.db_path)
+    ui.line("  DB backup:     %s" % (backups.db_backup if backups.db_backup is not None else "none (no database existed)"))
+    ui.line("  Code backup:   %s" % backups.code_backup)
+    ui.line("  Installer log: %s" % backups.log_file)
+    if target.html_url:
+        ui.line("  Release:       %s" % target.html_url)
+
+    db_info = read_db_info(cfg)
+    if db_info.get("error"):
+        ui.warn("Could not read agent versions from the database: %s" % db_info["error"])
+    else:
+        summary = agent_summary(db_info.get("servers", []), current_agent_version)
+        message, is_warning = agent_reminder_text(summary, current_agent_version)
+        if is_warning:
+            ui.warn("Agents: %s" % message)
+        else:
+            ui.info("Agents: %s" % message)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace, ui: Optional[UI] = None) -> int:
+    ui = ui or UI(color=False if getattr(args, "no_color", False) else None)
+    cfg = load_config()
+    panel_version, agent_version = read_installed_versions(cfg.app_root)
+    if not panel_version:
+        ui.error("NodeGuard panel is not installed at %s." % cfg.app_root)
+        return 1
+
+    ui.line(ui.paint("NodeGuard status", "bold", "cyan"))
+    ui.line("  Panel version:  %s" % ui.paint(panel_version, "green", "bold"))
+    ui.line("  Agent version:  %s (served to nodes)" % (agent_version or "unknown"))
+
+    active = service_is_active(cfg.service)
+    if active is True:
+        service_text = "active"
+    elif active is False:
+        service_text = "inactive"
+    else:
+        service_text = "unknown (systemctl unavailable)"
+    ui.line("  Service:        %s (%s)" % (unit_name(cfg.service), service_text))
+
+    info = read_db_info(cfg)
+    public_url = info.get("public_url", "")
+    ui.line("  Panel URL:      %s" % display_url(cfg, public_url))
+    ui.line("  Bind:           %s:%s" % (cfg.host, cfg.port))
+    ui.line("  Base path:      %s" % (cfg.base_path or "/ (root; every other path returns 404)"))
+    ui.line("  Access:         %s" % detect_access(cfg)["label"])
+    ui.line("  Database:       %s%s" % (cfg.db_path, "" if info["exists"] else " (not found)"))
+    if info.get("error"):
+        ui.line("  Database read:  %s (run with sudo for server details)" % info["error"])
+        ui.line("  Servers:        unknown (database not readable)")
+        ui.line("  Agents:         unknown (database not readable)")
+    else:
+        summary = agent_summary(info.get("servers", []), agent_version or "")
+        servers_line = "%d enrolled, %d online" % (summary["total"], summary["online"])
+        if summary["pending"]:
+            servers_line += ", %d pending" % summary["pending"]
+        ui.line("  Servers:        %s" % servers_line)
+        if summary["total"]:
+            agents_line = "%d up to date, %d outdated" % (summary["up_to_date"], summary["outdated"])
+            if summary["outdated"]:
+                agents_line += " (older than %s)" % (agent_version or "?")
+            ui.line("  Agents:         %s" % agents_line)
+        else:
+            ui.line("  Agents:         none enrolled yet")
+    ui.line("  Backups:        %s" % cfg.backup_dir)
+    ui.line("  Check updates:  sudo nodeguard update --check")
+    ui.line("  Update:         sudo nodeguard update")
+    return 0
+
+
+def cmd_version(args: argparse.Namespace, ui: Optional[UI] = None) -> int:
+    cfg = load_config()
+    panel_version, agent_version = read_installed_versions(cfg.app_root)
+    lines = ["nodeguard %s" % CLI_VERSION]
+    if panel_version:
+        lines.append("panel: %s (%s)" % (panel_version, cfg.app_root))
+        lines.append("agent: %s" % (agent_version or "unknown"))
+    else:
+        lines.append("panel: not installed (%s)" % cfg.app_root)
+    for item in lines:
+        print(item)
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Argument parsing / entry point
+# --------------------------------------------------------------------------- #
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--no-color",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Disable colored output (NO_COLOR is also respected).",
+    )
+    parser = argparse.ArgumentParser(
+        prog="nodeguard",
+        description="NodeGuard panel management CLI (update, status and version information).",
+        epilog=(
+            "Examples:\n"
+            "  sudo nodeguard update                 update to the latest GitHub release\n"
+            "  sudo nodeguard update --check         only check whether an update is available\n"
+            "  sudo nodeguard update --version v1.1  install a specific release\n"
+            "  sudo nodeguard status                 show versions, service, URL and agents\n"
+            "  nodeguard version                     show CLI, panel and agent versions\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        parents=[common],
+    )
+    parser.add_argument("--version", action="version", version="nodeguard %s" % CLI_VERSION)
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    update = subparsers.add_parser(
+        "update",
+        parents=[common],
+        help="Download and install the latest (or a specific) release in place.",
+        description=(
+            "Safely update the NodeGuard panel in place. The SQLite database, admin password, "
+            "secret path, servers, nodes and settings are preserved. The database and current "
+            "code are backed up first and restored automatically if the update fails."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  sudo nodeguard update\n"
+            "  sudo nodeguard update --check\n"
+            "  sudo nodeguard update --version v1.1\n"
+            "  sudo nodeguard update --force\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    update.add_argument(
+        "--check",
+        action="store_true",
+        help="Only check for a newer release; do not change anything.",
+    )
+    update.add_argument(
+        "--version",
+        dest="version",
+        metavar="REF",
+        default=None,
+        help="Install a specific release tag, branch or ref (default: latest GitHub release).",
+    )
+    update.add_argument(
+        "--force",
+        action="store_true",
+        help="Reinstall the same version or allow a downgrade.",
+    )
+    update.set_defaults(func=cmd_update)
+
+    status = subparsers.add_parser(
+        "status",
+        parents=[common],
+        help="Show installed versions, service, URL, database and agent status.",
+    )
+    status.set_defaults(func=cmd_status)
+
+    version = subparsers.add_parser(
+        "version",
+        parents=[common],
+        help="Show CLI, panel and agent versions.",
+    )
+    version.set_defaults(func=cmd_version)
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 0
+    ui = UI(color=False if getattr(args, "no_color", False) else None)
+    func = getattr(args, "func", None)
+    if func is None:
+        parser.print_help()
+        return 0
+    return int(func(args, ui=ui))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
