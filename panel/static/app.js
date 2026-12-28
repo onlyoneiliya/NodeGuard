@@ -364,6 +364,8 @@
     "<button type=\"button\" class=\"btn btn-xs btn-primary\" data-action=\"node-action\" data-kind=\"start\" data-node-id=\"{0}\" title=\"روشن‌کردن نود\">{1} روشن</button>": "<button type=\"button\" class=\"btn btn-xs btn-primary\" data-action=\"node-action\" data-kind=\"start\" data-node-id=\"{0}\" title=\"Start node\">{1} Start</button>",
     "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-logs\" data-node-id=\"{0}\" title=\"مشاهده لاگ‌ها\">{1} لاگ</button>": "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-logs\" data-node-id=\"{0}\" title=\"View logs\">{1} Logs</button>",
     "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\" title=\"محدودیت ترافیک و زمان\">{1} محدودیت</button>": "<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\" title=\"Traffic and time limits\">{1} Limits</button>",
+    "<button type=\"button\" class=\"btn btn-xs btn-danger\" data-action=\"node-delete\" data-node-id=\"{0}\" title=\"حذف نود\">{1} حذف</button>": "<button type=\"button\" class=\"btn btn-xs btn-danger\" data-action=\"node-delete\" data-node-id=\"{0}\" title=\"Delete node\">{1} Delete</button>",
+    "<button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-delete\" data-node-id=\"{0}\">{1} حذف نود</button>": "<button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-delete\" data-node-id=\"{0}\">{1} Delete node</button>",
     "در آخرین اسکن دیده نشد": "Not seen in the last scan",
     "<td data-label=\"ترافیک مصرفی\"><span class=\"muted\">—</span><div class=\"cell-sub\">داده ترافیک دریافت نشده</div></td>": "<td data-label=\"Traffic used\"><span class=\"muted\">—</span><div class=\"cell-sub\">Traffic data not received</div></td>",
     " · باقی: {0}": " · Remaining: {0}",
@@ -396,7 +398,7 @@
     "<button type=\"button\" class=\"btn btn-sm\" data-action=\"node-action\" data-kind=\"restart\" data-node-id=\"{0}\">{1} ری‌استارت</button>\n            <button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-action\" data-kind=\"stop\" data-node-id=\"{2}\">{3} توقف</button>": "<button type=\"button\" class=\"btn btn-sm\" data-action=\"node-action\" data-kind=\"restart\" data-node-id=\"{0}\">{1} Restart</button>\n            <button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-action\" data-kind=\"stop\" data-node-id=\"{2}\">{3} Stop</button>",
     "<button type=\"button\" class=\"btn btn-sm btn-primary\" data-action=\"node-action\" data-kind=\"start\" data-node-id=\"{0}\">{1} روشن‌کردن</button>": "<button type=\"button\" class=\"btn btn-sm btn-primary\" data-action=\"node-action\" data-kind=\"start\" data-node-id=\"{0}\">{1} Start</button>",
     "<button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-logs\" data-node-id=\"{0}\">{1} لاگ‌ها</button>": "<button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-logs\" data-node-id=\"{0}\">{1} Logs</button>",
-    "<div class=\"detail-head\">\n        <div style=\"min-width:0\">\n          <div class=\"title-row\">\n            <h1>{0}</h1>\n            {1}\n            {2}\n            <span class=\"pill pill-muted\">{3}</span>\n          </div>\n          <div class=\"sub\">سرور میزبان: <a href=\"#/servers/{4}\" style=\"color:var(--blue)\">{5}</a> · کلید نود: <span class=\"mono\">{6}</span></div>\n        </div>\n        <div class=\"detail-actions\">\n          {7}\n          {8}\n          {9}\n          <button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-limits\" data-node-id=\"{10}\">{11} محدودیت‌ها</button>\n        </div>\n      </div>": "<div class=\"detail-head\">\n        <div style=\"min-width:0\">\n          <div class=\"title-row\">\n            <h1>{0}</h1>\n            {1}\n            {2}\n            <span class=\"pill pill-muted\">{3}</span>\n          </div>\n          <div class=\"sub\">Host server: <a href=\"#/servers/{4}\" style=\"color:var(--blue)\">{5}</a> · Node key: <span class=\"mono\">{6}</span></div>\n        </div>\n        <div class=\"detail-actions\">\n          {7}\n          {8}\n          {9}\n          <button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-limits\" data-node-id=\"{10}\">{11} Limits</button>\n        </div>\n      </div>",
+    "<div class=\"detail-head\">\n        <div style=\"min-width:0\">\n          <div class=\"title-row\">\n            <h1>{0}</h1>\n            {1}\n            {2}\n            <span class=\"pill pill-muted\">{3}</span>\n          </div>\n          <div class=\"sub\">سرور میزبان: <a href=\"#/servers/{4}\" style=\"color:var(--blue)\">{5}</a> · کلید نود: <span class=\"mono\">{6}</span></div>\n        </div>\n        <div class=\"detail-actions\">\n          {7}\n          {8}\n          {9}\n          <button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-limits\" data-node-id=\"{10}\">{11} محدودیت‌ها</button>\n          {12}\n        </div>\n      </div>": "<div class=\"detail-head\">\n        <div style=\"min-width:0\">\n          <div class=\"title-row\">\n            <h1>{0}</h1>\n            {1}\n            {2}\n            <span class=\"pill pill-muted\">{3}</span>\n          </div>\n          <div class=\"sub\">Host server: <a href=\"#/servers/{4}\" style=\"color:var(--blue)\">{5}</a> · Node key: <span class=\"mono\">{6}</span></div>\n        </div>\n        <div class=\"detail-actions\">\n          {7}\n          {8}\n          {9}\n          <button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-limits\" data-node-id=\"{10}\">{11} Limits</button>\n          {12}\n        </div>\n      </div>",
     "<div class=\"banner {0}\"><span class=\"b-ico\">!</span><div>سرور میزبان این نود در حال حاضر آنلاین نیست ({1}). وضعیت نمایش‌داده‌شده مربوط به آخرین ارتباط است و کنترل نود، دریافت لاگ و اعمال تغییرات محدودیت تا اتصال مجدد ایجنت در دسترس نیست.</div></div>": "<div class=\"banner {0}\"><span class=\"b-ico\">!</span><div>The host server for this node is currently offline ({1}). The displayed status is from the last connection; node control, logs and limit changes are unavailable until the agent reconnects.</div></div>",
     " از صفحه سرور «اسکن مجدد نودها» را اجرا کنید.": " Run “Scan nodes again” from the server page.",
     "<div class=\"banner bad\"><span class=\"b-ico\">!</span><div>این نود در آخرین اسکن روی سرور پیدا نشد؛ ممکن است سرویس یا کانتینر آن حذف یا تغییر نام داده باشد. تا شناسایی مجدد، کنترل سرویس و دریافت لاگ در دسترس نیست.{0}</div></div>": "<div class=\"banner bad\"><span class=\"b-ico\">!</span><div>This node was not found on the server during the last scan; its service or container may have been removed or renamed. Service control and logs are unavailable until it is discovered again.{0}</div></div>",
@@ -510,6 +512,16 @@
     "توکن راه‌اندازی منقضی شده است؛ روی سرور دستور «sudo nodeguard-setup-token» را اجرا کنید تا توکن جدید (۱۵ دقیقه‌ای) بگیرید.": "The setup token has expired; run “sudo nodeguard-setup-token” on the server to get a new token (valid for 15 minutes).",
     "توقف این نود": "Stop node",
     "ری‌استارت این نود": "Restart node",
+    "حذف نود": "Delete node",
+    "حذف نود از سرور": "Node deleted",
+    "حذف این نود در حال انجام است.": "Deletion of this node is already in progress.",
+    "اطلاعات نود برای حذف معتبر نیست.": "Node deletion details are invalid.",
+    "منابع این نود با نود دیگری مشترک است؛ حذف انجام نشد.": "This node's resources are shared with another node; deletion was not performed.",
+    "سرویس systemd این نود متوقف نشد؛ حذف انجام نشد.": "The node's systemd service could not be stopped; deletion was not performed.",
+    "نود «{0}» به‌طور کامل از روی سرور حذف می‌شود: سرویس systemd یا کانتینر داکر، پوشه برنامه و پوشه داده آن پاک می‌شوند و ردیف نود از پنل حذف خواهد شد.<br><br><span class=\"muted\">این عملیات برگشت‌پذیر نیست و فقط وقتی نود روی سرور آنلاین باشد انجام می‌شود.</span>": "Node “{0}” will be completely removed from its server: its systemd service or Docker container, application directory and data directory will be deleted, and the node row will be removed from the panel.<br><br><span class=\"muted\">This operation is irreversible and is only possible while the node's server is online.</span>",
+    "درخواست حذف نود «{0}» ارسال شد؛ در انتظار پاسخ ایجنت…": "Delete request for node “{0}” was sent; waiting for the agent response…",
+    "نود «{0}» حذف شد.": "Node “{0}” was deleted.",
+    "حذف نود «{0}» ناموفق بود: {1}": "Deleting node “{0}” failed: {1}",
     "{0} نود #one": "{0} node",
     "{0} نود محدودشده #one": "{0} limited node",
     "{0} نود پیدا نشد #one": "{0} node not found",
@@ -562,6 +574,10 @@
     [/^سرویس systemd این نود پیدا نشد\.$/, 'systemd service for this node was not found.'],
     [/^systemctl روی سرور در دسترس نیست\.$/, 'systemctl is not available on the server.'],
     [/^نود «(.+)» روی این سرور پیدا نشد\.$/, 'Node “$1” was not found on this server.'],
+    [/^حذف این نود در حال انجام است\.$/, 'Deletion of this node is already in progress.'],
+    [/^اطلاعات نود برای حذف معتبر نیست\.$/, 'Node deletion details are invalid.'],
+    [/^منابع این نود با نود دیگری مشترک است؛ حذف انجام نشد\.$/, "This node's resources are shared with another node; deletion was not performed."],
+    [/^سرویس systemd این نود متوقف نشد؛ حذف انجام نشد\.$/, "The node's systemd service could not be stopped; deletion was not performed."],
     [/^(سقف ترافیک|محدودیت زمانی) این نود فعال است؛ برای روشن‌کردن، ابتدا محدودیت را بردارید یا تمدید\/ریست کنید\.$/, (m, label) => `${label === 'سقف ترافیک' ? 'Traffic cap' : 'Time limit'} is active for this node; to start it, first remove the limit or extend/reset it.`],
     [/^نود از قبل در حال اجرا بود\.$/, 'Node was already running.'],
     [/^نود از قبل متوقف بود\.$/, 'Node was already stopped.'],
@@ -852,6 +868,8 @@
     'command.node.stop': 'توقف نود',
     'command.node.restart': 'ری‌استارت نود',
     'command.node.logs': 'مشاهده لاگ نود',
+    'command.node.delete': 'حذف نود از سرور',
+    'node.deleted': 'حذف نود از سرور',
   };
   /* i18n:raw-end */
 
@@ -2028,6 +2046,32 @@
     });
   }
 
+  function actDeleteNode(el) {
+    const nodeId = Number(el.dataset.nodeId);
+    const n = findNode(nodeId);
+    const name = n ? n.display_name : `#${nodeId}`;
+    confirmDialog({
+      title: t("حذف نود"),
+      message: t("نود «{0}» به‌طور کامل از روی سرور حذف می‌شود: سرویس systemd یا کانتینر داکر، پوشه برنامه و پوشه داده آن پاک می‌شوند و ردیف نود از پنل حذف خواهد شد.<br><br><span class=\"muted\">این عملیات برگشت‌پذیر نیست و فقط وقتی نود روی سرور آنلاین باشد انجام می‌شود.</span>", esc(name)),
+      confirmLabel: t("حذف نود"),
+      danger: true,
+      onConfirm: () => runAction(null, async () => {
+        const res = await api(`/nodes/${nodeId}`, { method: 'DELETE' });
+        toast(t("درخواست حذف نود «{0}» ارسال شد؛ در انتظار پاسخ ایجنت…", name), 'info', 2500);
+        const cmd = await waitCommand(res.command.id, { timeoutMs: 120000 });
+        if (cmd && cmd.status === 'done') {
+          toast(t("نود «{0}» حذف شد.", name), 'ok');
+          if (state.route.name === 'node' && state.route.params.id === nodeId) goto('#/nodes');
+          else refreshNow();
+        } else {
+          const msg = cmd && (cmd.error || cmd.output) ? localizeOutput(cmd.error || cmd.output).trim() : t("پاسخی از ایجنت دریافت نشد.");
+          toast(t("حذف نود «{0}» ناموفق بود: {1}", name, msg), 'bad', 9000);
+          refreshNow();
+        }
+      }),
+    });
+  }
+
   function actResetTraffic(el) {
     const nodeId = Number(el.dataset.nodeId);
     const n = findNode(nodeId);
@@ -2274,6 +2318,7 @@
     'expiry-preset': actExpiryPreset,
     'node-action': actNodeAction,
     'reset-traffic': actResetTraffic,
+    'node-delete': actDeleteNode,
     'open-node-logs': actOpenNodeLogs,
     'node-logs-reload': actNodeLogsReload,
     'history-range': actHistoryRange,
@@ -2734,6 +2779,7 @@
       parts.push(t("<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-logs\" data-node-id=\"{0}\" title=\"مشاهده لاگ‌ها\">{1} لاگ</button>", id, ico('logs', 12)));
     }
     parts.push(t("<button type=\"button\" class=\"btn btn-xs btn-ghost\" data-action=\"open-node-limits\" data-node-id=\"{0}\" title=\"محدودیت ترافیک و زمان\">{1} محدودیت</button>", id, ico('shield', 12)));
+    parts.push(t("<button type=\"button\" class=\"btn btn-xs btn-danger\" data-action=\"node-delete\" data-node-id=\"{0}\" title=\"حذف نود\">{1} حذف</button>", id, ico('trash', 12)));
     return `<div class="flex" style="gap:5px;flex-wrap:nowrap">${parts.join('')}</div>`;
   }
 
@@ -2895,7 +2941,7 @@
     const overLimit = Boolean(n.enforce) && (n.limit_state === 'exceeded' || n.limit_state === 'expired');
     const serverOnline = srv.status === 'online';
 
-    const head = t("<div class=\"detail-head\">\n        <div style=\"min-width:0\">\n          <div class=\"title-row\">\n            <h1>{0}</h1>\n            {1}\n            {2}\n            <span class=\"pill pill-muted\">{3}</span>\n          </div>\n          <div class=\"sub\">سرور میزبان: <a href=\"#/servers/{4}\" style=\"color:var(--blue)\">{5}</a> · کلید نود: <span class=\"mono\">{6}</span></div>\n        </div>\n        <div class=\"detail-actions\">\n          {7}\n          {8}\n          {9}\n          <button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-limits\" data-node-id=\"{10}\">{11} محدودیت‌ها</button>\n        </div>\n      </div>", esc(n.display_name || n.name || n.node_key), kindBadge(n.kind), pill(si.text, si.tone), esc(li.text), Number(n.server_id), esc(srv.name || n.server_name || `#${n.server_id}`), esc(n.node_key), n.present && running ? t("<button type=\"button\" class=\"btn btn-sm\" data-action=\"node-action\" data-kind=\"restart\" data-node-id=\"{0}\">{1} ری‌استارت</button>\n            <button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-action\" data-kind=\"stop\" data-node-id=\"{2}\">{3} توقف</button>", id, ico('restart', 13), id, ico('stop', 13)) : '', n.present && !running && !overLimit ? t("<button type=\"button\" class=\"btn btn-sm btn-primary\" data-action=\"node-action\" data-kind=\"start\" data-node-id=\"{0}\">{1} روشن‌کردن</button>", id, ico('play', 13)) : '', n.present ? t("<button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-logs\" data-node-id=\"{0}\">{1} لاگ‌ها</button>", id, ico('logs', 13)) : '', id, ico('shield', 13));
+    const head = t("<div class=\"detail-head\">\n        <div style=\"min-width:0\">\n          <div class=\"title-row\">\n            <h1>{0}</h1>\n            {1}\n            {2}\n            <span class=\"pill pill-muted\">{3}</span>\n          </div>\n          <div class=\"sub\">سرور میزبان: <a href=\"#/servers/{4}\" style=\"color:var(--blue)\">{5}</a> · کلید نود: <span class=\"mono\">{6}</span></div>\n        </div>\n        <div class=\"detail-actions\">\n          {7}\n          {8}\n          {9}\n          <button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-limits\" data-node-id=\"{10}\">{11} محدودیت‌ها</button>\n          {12}\n        </div>\n      </div>", esc(n.display_name || n.name || n.node_key), kindBadge(n.kind), pill(si.text, si.tone), esc(li.text), Number(n.server_id), esc(srv.name || n.server_name || `#${n.server_id}`), esc(n.node_key), n.present && running ? t("<button type=\"button\" class=\"btn btn-sm\" data-action=\"node-action\" data-kind=\"restart\" data-node-id=\"{0}\">{1} ری‌استارت</button>\n            <button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-action\" data-kind=\"stop\" data-node-id=\"{2}\">{3} توقف</button>", id, ico('restart', 13), id, ico('stop', 13)) : '', n.present && !running && !overLimit ? t("<button type=\"button\" class=\"btn btn-sm btn-primary\" data-action=\"node-action\" data-kind=\"start\" data-node-id=\"{0}\">{1} روشن‌کردن</button>", id, ico('play', 13)) : '', n.present ? t("<button type=\"button\" class=\"btn btn-sm\" data-action=\"open-node-logs\" data-node-id=\"{0}\">{1} لاگ‌ها</button>", id, ico('logs', 13)) : '', id, ico('shield', 13), t("<button type=\"button\" class=\"btn btn-sm btn-danger\" data-action=\"node-delete\" data-node-id=\"{0}\">{1} حذف نود</button>", id, ico('trash', 13)));
 
     const banners = [];
     if (!serverOnline) {

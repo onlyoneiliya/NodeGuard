@@ -1950,3 +1950,313 @@ def test_store_serialize_helpers_do_not_expose_hashes(env):
     assert store.delete_server(sid) is True
     assert store.delete_server(sid) is False
     assert store.fetch_server(sid) is None
+
+
+# --------------------------------------------------------------------------- #
+# Node deletion
+# --------------------------------------------------------------------------- #
+
+
+def _sample_count(node_id):
+    with db.connection() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM node_samples WHERE node_id = ?", (int(node_id),)
+        ).fetchone()[0]
+
+
+def _node_delete_payload(node_id, **overrides):
+    payload = {
+        "node_id": int(node_id),
+        "key": "pasarguard:pg-node",
+        "kind": "pasarguard",
+        "name": "pg-node",
+        "mode": "docker",
+        "service_name": "pg-node-service.service",
+        "container_name": "node",
+        "app_dir": "/opt/pg-node",
+        "data_dir": "/var/lib/pg-node",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_delete_node_authorization_validation_queue_and_duplicate_guard(env):
+    login_ok(env)
+    _, server_id, token = register_agent(env, "srv-del")
+    heartbeat(env, token)
+    node = get_node(env, server_id)
+    node_id = node["id"]
+
+    # Must be signed in and send the CSRF header.
+    env.cookies.clear()
+    anon = env.delete(f"/api/nodes/{node_id}", headers=CSRF)
+    assert anon.status_code == 401 and anon.json()["detail"] == "ابتدا وارد شوید."
+    login_ok(env)
+    assert env.delete(f"/api/nodes/{node_id}").status_code == 403
+    assert env.delete("/api/nodes/9999", headers=CSRF).status_code == 404
+
+    # node.delete is only accepted through the dedicated node route.
+    raw_cmd = env.post(
+        f"/api/servers/{server_id}/commands",
+        json={"kind": "node.delete", "payload": {}},
+        headers=CSRF,
+    )
+    assert raw_cmd.status_code == 400
+    assert "این نوع دستور از این مسیر پشتیبانی نمی‌شود" in raw_cmd.json()["detail"]
+
+    res = env.delete(f"/api/nodes/{node_id}", headers=CSRF)
+    assert res.status_code == 200, res.text
+    cmd = res.json()["command"]
+    assert cmd["kind"] == "node.delete" and cmd["status"] == "pending"
+    assert cmd["server_id"] == server_id
+    assert cmd["payload"] == _node_delete_payload(node_id)
+    cmd_id = cmd["id"]
+
+    # Audit records the queued command under the original user.
+    entries = env.get("/api/audit?limit=50").json()["entries"]
+    queued = [e for e in entries if e["action"] == "command.node.delete"]
+    assert len(queued) == 1 and queued[0]["username"] == "admin"
+    assert f"command_id={cmd_id}" in queued[0]["detail"]
+
+    # While pending, duplicate deletes and node actions/logs are rejected.
+    dup = env.delete(f"/api/nodes/{node_id}", headers=CSRF)
+    assert dup.status_code == 409 and dup.json()["detail"] == "حذف این نود در حال انجام است."
+    act = env.post(f"/api/nodes/{node_id}/action", json={"action": "stop"}, headers=CSRF)
+    assert act.status_code == 409 and act.json()["detail"] == "حذف این نود در حال انجام است."
+    logs = env.post(f"/api/nodes/{node_id}/logs", json={"lines": 20}, headers=CSRF)
+    assert logs.status_code == 409 and logs.json()["detail"] == "حذف این نود در حال انجام است."
+
+    # The command is delivered exactly once with the snapshot payload.
+    delivered = heartbeat(env, token)["commands"]
+    assert [c["id"] for c in delivered] == [cmd_id]
+    assert delivered[0]["kind"] == "node.delete"
+    assert delivered[0]["payload"] == _node_delete_payload(node_id)
+    assert env.get(f"/api/commands/{cmd_id}").json()["command"]["status"] == "sent"
+    assert heartbeat(env, token)["commands"] == []
+
+    # Still blocked while sent and waiting for the agent result.
+    dup2 = env.delete(f"/api/nodes/{node_id}", headers=CSRF)
+    assert dup2.status_code == 409 and dup2.json()["detail"] == "حذف این نود در حال انجام است."
+    actions = [e["action"] for e in env.get("/api/audit?limit=50").json()["entries"]]
+    assert "node.deleted" not in actions
+
+
+def test_delete_node_offline_rejected_and_missing_node_allowed(env):
+    login_ok(env)
+    _, server_id, token = register_agent(env, "srv-missing")
+    rb = make_node(
+        key="rebecca:rb", kind="rebecca", name="rb", mode="binary",
+        service_name="rb.service", container_name="", app_dir="/opt/rb", data_dir="/var/lib/rb",
+    )
+    heartbeat(env, token, nodes=[make_node(), rb])
+    listed = {n["node_key"]: n for n in env.get(f"/api/servers/{server_id}").json()["nodes"]}
+    missing_id = listed["rebecca:rb"]["id"]
+    pg_id = listed["pasarguard:pg-node"]["id"]
+
+    # Second discovery omits the Rebecca node: it is marked missing.
+    heartbeat(env, token, nodes=[make_node()])
+    missing = env.get(f"/api/nodes/{missing_id}").json()["node"]
+    assert missing["present"] is False and missing["state"] == "missing"
+
+    # A missing node cannot be controlled or read logs, but can be deleted.
+    act = env.post(f"/api/nodes/{missing_id}/action", json={"action": "stop"}, headers=CSRF)
+    assert act.status_code == 409 and act.json()["detail"] == "این نود روی سرور پیدا نشد."
+    logs = env.post(f"/api/nodes/{missing_id}/logs", json={"lines": 20}, headers=CSRF)
+    assert logs.status_code == 409 and logs.json()["detail"] == "این نود روی سرور پیدا نشد."
+    res = env.delete(f"/api/nodes/{missing_id}", headers=CSRF)
+    assert res.status_code == 200, res.text
+    cmd = res.json()["command"]
+    assert cmd["kind"] == "node.delete"
+    assert cmd["payload"] == {
+        "node_id": missing_id,
+        "key": "rebecca:rb",
+        "kind": "rebecca",
+        "name": "rb",
+        "mode": "binary",
+        "service_name": "rb.service",
+        "container_name": "",
+        "app_dir": "/opt/rb",
+        "data_dir": "/var/lib/rb",
+    }
+
+    # An offline server rejects deletion.
+    with db.transaction() as conn:
+        conn.execute("UPDATE servers SET last_seen = last_seen - 1000 WHERE id = ?", (server_id,))
+    offline = env.delete(f"/api/nodes/{pg_id}", headers=CSRF)
+    assert offline.status_code == 409
+    assert offline.json()["detail"] == "سرور آفلاین است یا هنوز ایجنت آن متصل نشده است."
+
+    # The queued missing-node command is delivered once and deletes the row.
+    cmd_id = cmd["id"]
+    delivered = heartbeat(env, token)["commands"]
+    assert [c["id"] for c in delivered] == [cmd_id]
+    done = env.post(
+        "/api/agent/command_result",
+        json={"id": cmd_id, "ok": True, "output": "removed", "error": ""},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert done.status_code == 200
+    assert env.get(f"/api/nodes/{missing_id}").status_code == 404
+    remaining = env.get(f"/api/servers/{server_id}").json()["nodes"]
+    assert [n["node_key"] for n in remaining] == ["pasarguard:pg-node"]
+
+
+def test_delete_node_result_failure_keeps_row_and_success_removes_all(env):
+    login_ok(env)
+    _, server_id, token = register_agent(env, "srv-result")
+    heartbeat(env, token)
+    node = get_node(env, server_id)
+    node_id = node["id"]
+    assert _sample_count(node_id) >= 1
+
+    # A failed result keeps the node row, samples and deletion audit clean.
+    res = env.delete(f"/api/nodes/{node_id}", headers=CSRF)
+    cmd = res.json()["command"]
+    heartbeat(env, token)
+    failed = env.post(
+        "/api/agent/command_result",
+        json={"id": cmd["id"], "ok": False, "output": "stop failed", "error": "boom"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert failed.status_code == 200
+    got = env.get(f"/api/commands/{cmd['id']}").json()["command"]
+    assert got["status"] == "failed" and got["error"] == "boom" and got["output"] == "stop failed"
+    assert env.get(f"/api/nodes/{node_id}").status_code == 200
+    assert _sample_count(node_id) >= 1
+    entries = env.get("/api/audit?limit=100").json()["entries"]
+    assert "node.deleted" not in [e["action"] for e in entries]
+
+    # After a failure the node is not blocked: retry and succeed.
+    retry = env.delete(f"/api/nodes/{node_id}", headers=CSRF)
+    assert retry.status_code == 200
+    cmd2 = retry.json()["command"]
+    assert cmd2["id"] != cmd["id"]
+    delivered = heartbeat(env, token)["commands"]
+    assert [c["id"] for c in delivered] == [cmd2["id"]]
+    done = env.post(
+        "/api/agent/command_result",
+        json={"id": cmd2["id"], "ok": True, "output": "deleted node pasarguard:pg-node", "error": ""},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert done.status_code == 200
+    got2 = env.get(f"/api/commands/{cmd2['id']}").json()["command"]
+    assert got2["status"] == "done" and got2["output"].startswith("deleted node")
+
+    # On success the node row and its samples are gone.
+    assert env.get(f"/api/nodes/{node_id}").status_code == 404
+    assert env.get(f"/api/servers/{server_id}").json()["nodes"] == []
+    assert env.get("/api/nodes").json()["nodes"] == []
+    assert _sample_count(node_id) == 0
+    assert env.get("/api/overview").json()["stats"]["nodes_total"] == 0
+
+    # node.deleted audit keeps the original user and the command reference.
+    entries = env.get("/api/audit?limit=100").json()["entries"]
+    deleted = [e for e in entries if e["action"] == "node.deleted"]
+    assert len(deleted) == 1 and deleted[0]["username"] == "admin"
+    assert "node=pasarguard:pg-node" in deleted[0]["detail"]
+    assert f"({node_id})" in deleted[0]["detail"]
+    assert f"command_id={cmd2['id']}" in deleted[0]["detail"]
+
+    # Duplicate delete is now 404 and a later heartbeat cannot resurrect it.
+    assert env.delete(f"/api/nodes/{node_id}", headers=CSRF).status_code == 404
+    heartbeat(env, token, nodes=[])
+    assert env.get("/api/nodes").json()["nodes"] == []
+
+
+def test_delete_node_late_success_and_key_mismatch_guard(env):
+    login_ok(env)
+    _, server_id, token = register_agent(env, "srv-late")
+    heartbeat(env, token)
+    node_id = get_node(env, server_id)["id"]
+    cmd_id = env.delete(f"/api/nodes/{node_id}", headers=CSRF).json()["command"]["id"]
+    heartbeat(env, token)
+    now = int(time.time())
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE commands SET status = 'timeout', sent_at = ?, error = ? WHERE id = ?",
+            (now - 9999, "ایجنت پاسخی برنگرداند", cmd_id),
+        )
+
+    # Even if the command was already marked timed out, a late success still
+    # marks it done and removes the node row.
+    late = env.post(
+        "/api/agent/command_result",
+        json={"id": cmd_id, "ok": True, "output": "late success", "error": ""},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert late.status_code == 200
+    got = env.get(f"/api/commands/{cmd_id}").json()["command"]
+    assert got["status"] == "done" and got["output"] == "late success"
+    assert env.get(f"/api/nodes/{node_id}").status_code == 404
+
+    # Recreate the node; a node.delete result whose snapshot key does not match
+    # the row must not delete the node.
+    heartbeat(env, token)
+    node2 = get_node(env, server_id)
+    assert node2["id"] != node_id
+    before = [e for e in env.get("/api/audit?limit=100").json()["entries"] if e["action"] == "node.deleted"]
+    wrong_id = store.create_command(
+        server_id, "node.delete", _node_delete_payload(node2["id"], key="pasarguard:other")
+    )
+    assert store.finish_command(wrong_id, server_id, True, "removed", "") is True
+    assert env.get(f"/api/nodes/{node2['id']}").status_code == 200
+    after = [e for e in env.get("/api/audit?limit=100").json()["entries"] if e["action"] == "node.deleted"]
+    assert len(after) == len(before)
+    assert all(f"({node2['id']})" not in e["detail"] for e in after)
+
+
+def test_node_delete_ui_controls_and_translations(env):
+    js = env.get("/assets/app.js").text
+    catalog = _en_catalog(js)
+    assert len(catalog) >= 470
+    assert "function actDeleteNode(el)" in js
+    assert "'node-delete': actDeleteNode," in js
+    assert 'data-action=\\"node-delete\\"' in js
+
+    row_btn = '<button type="button" class="btn btn-xs btn-danger" data-action="node-delete" data-node-id="{0}" title="حذف نود">{1} حذف</button>'
+    assert row_btn in catalog
+    assert catalog[row_btn] == '<button type="button" class="btn btn-xs btn-danger" data-action="node-delete" data-node-id="{0}" title="Delete node">{1} Delete</button>'
+    detail_btn = '<button type="button" class="btn btn-sm btn-danger" data-action="node-delete" data-node-id="{0}">{1} حذف نود</button>'
+    assert detail_btn in catalog
+    assert catalog[detail_btn] == '<button type="button" class="btn btn-sm btn-danger" data-action="node-delete" data-node-id="{0}">{1} Delete node</button>'
+
+    # The node detail header carries a 12th placeholder for the delete button.
+    head_keys = [k for k in catalog if "open-node-limits" in k and "Host server:" in catalog[k]]
+    assert len(head_keys) == 1
+    assert "{12}" in head_keys[0] and "{12}" in catalog[head_keys[0]]
+
+    fn_start = js.index("function actDeleteNode(el)")
+    fn_end = js.index("function actResetTraffic(el)", fn_start)
+    fn = js[fn_start:fn_end]
+    assert 'title: t("حذف نود"),' in fn
+    assert 'confirmLabel: t("حذف نود"),' in fn
+    assert "danger: true," in fn
+    assert "api(`/nodes/${nodeId}`, { method: 'DELETE' })" in fn
+    assert "waitCommand(res.command.id, { timeoutMs: 120000 })" in fn
+    assert 'toast(t("نود «{0}» حذف شد.", name), \'ok\');' in fn
+    assert "state.route.name === 'node' && state.route.params.id === nodeId" in fn
+    assert "goto('#/nodes')" in fn
+    confirm_keys = [k for k in catalog if "این عملیات برگشت‌پذیر نیست" in k and "systemd" in k]
+    assert len(confirm_keys) == 1
+    assert "irreversible" in catalog[confirm_keys[0]]
+    assert "systemd" in catalog[confirm_keys[0]] and "Docker" in catalog[confirm_keys[0]]
+
+    expected = {
+        "حذف نود": "Delete node",
+        "حذف نود از سرور": "Node deleted",
+        "حذف این نود در حال انجام است.": "Deletion of this node is already in progress.",
+        "اطلاعات نود برای حذف معتبر نیست.": "Node deletion details are invalid.",
+        "منابع این نود با نود دیگری مشترک است؛ حذف انجام نشد.": "This node's resources are shared with another node; deletion was not performed.",
+        "سرویس systemd این نود متوقف نشد؛ حذف انجام نشد.": "The node's systemd service could not be stopped; deletion was not performed.",
+    }
+    for fa, en in expected.items():
+        assert catalog.get(fa) == en
+    assert "'command.node.delete': 'حذف نود از سرور'," in js
+    assert "'node.deleted': 'حذف نود از سرور'," in js
+    for rule in (
+        "[/^حذف این نود در حال انجام است\\.$/, 'Deletion of this node is already in progress.'],",
+        "[/^اطلاعات نود برای حذف معتبر نیست\\.$/, 'Node deletion details are invalid.'],",
+        "[/^منابع این نود با نود دیگری مشترک است؛ حذف انجام نشد\\.$/, \"This node's resources are shared with another node; deletion was not performed.\"],",
+        "[/^سرویس systemd این نود متوقف نشد؛ حذف انجام نشد\\.$/, \"The node's systemd service could not be stopped; deletion was not performed.\"],",
+    ):
+        assert rule in js

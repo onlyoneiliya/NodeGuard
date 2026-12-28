@@ -36,6 +36,7 @@ SERVER_COMMANDS = {
     "node.stop",
     "node.restart",
     "node.logs",
+    "node.delete",
 }
 
 
@@ -831,16 +832,80 @@ def take_pending_commands(server_id: int, limit: int = 20) -> list[dict]:
     return result
 
 
+def pending_node_delete(node_id: int) -> bool:
+    """True while a node.delete command for this node is still pending/sent."""
+    with db.connection() as conn:
+        rows = conn.execute(
+            "SELECT payload FROM commands WHERE kind = 'node.delete' AND status IN ('pending', 'sent')"
+        ).fetchall()
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        if _int_or_none(payload.get("node_id")) == int(node_id):
+            return True
+    return False
+
+
 def finish_command(command_id: int, server_id: int, ok: bool, output: str = "", error: str = "") -> bool:
     output = _short(output, 60000)
     error = _short(error, 4000)
+    ts = now()
     with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT id, kind, payload, created_by FROM commands WHERE id = ? AND server_id = ?",
+            (int(command_id), int(server_id)),
+        ).fetchone()
+        if row is None:
+            return False
         cur = conn.execute(
             "UPDATE commands SET status = ?, output = ?, error = ?, done_at = ? "
             "WHERE id = ? AND server_id = ?",
-            ("done" if ok else "failed", output, error, now(), int(command_id), int(server_id)),
+            ("done" if ok else "failed", output, error, ts, int(command_id), int(server_id)),
         )
-        return cur.rowcount > 0
+        if cur.rowcount <= 0:
+            return False
+        if ok and row["kind"] == "node.delete":
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except (TypeError, ValueError):
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            node_id = _int_or_none(payload.get("node_id"))
+            node_key = str(payload.get("key") or "")
+            node_row = None
+            if node_id is not None:
+                node_row = conn.execute(
+                    "SELECT id, node_key, name FROM nodes WHERE id = ? AND server_id = ?",
+                    (int(node_id), int(server_id)),
+                ).fetchone()
+                if node_row is not None and node_key and node_row["node_key"] != node_key:
+                    node_row = None
+            if node_row is not None:
+                conn.execute("DELETE FROM nodes WHERE id = ?", (int(node_row["id"]),))
+                conn.execute("DELETE FROM node_samples WHERE node_id = ?", (int(node_row["id"]),))
+                username = ""
+                user_id = _int_or_none(row["created_by"])
+                if user_id is not None:
+                    user_row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+                    if user_row is not None:
+                        username = user_row["username"]
+                conn.execute(
+                    "INSERT INTO audit_log (ts, user_id, username, action, detail) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        ts,
+                        user_id,
+                        _short(username, 64),
+                        "node.deleted",
+                        _short(
+                            f"node={node_row['node_key']} ({node_row['id']}) name={node_row['name']} command_id={command_id}",
+                            600,
+                        ),
+                    ),
+                )
+        return True
 
 
 def get_command(command_id: int) -> Optional[dict]:

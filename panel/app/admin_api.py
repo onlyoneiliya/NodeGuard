@@ -465,6 +465,31 @@ def reset_traffic(node_id: int, user: dict = Depends(current_user)):
     return {"node": store.serialize_node(store.fetch_node(node_id), store.now())}
 
 
+def _ensure_not_deleting(node_id: int) -> None:
+    if store.pending_node_delete(node_id):
+        raise HTTPException(status_code=409, detail="حذف این نود در حال انجام است.")
+
+
+@router.delete("/nodes/{node_id}")
+def delete_node(node_id: int, user: dict = Depends(current_user)):
+    row = _node_or_404(node_id)
+    _ensure_not_deleting(node_id)
+    server = _server_or_404(int(row["server_id"]))
+    payload = {
+        "node_id": int(row["id"]),
+        "key": row["node_key"],
+        "kind": row["kind"],
+        "name": row["name"],
+        "mode": row["mode"],
+        "service_name": row["service_name"] or "",
+        "container_name": row["container_name"] or "",
+        "app_dir": row["app_dir"] or "",
+        "data_dir": row["data_dir"] or "",
+    }
+    command = _create_command(server, "node.delete", payload, user)
+    return {"command": command}
+
+
 @router.post("/nodes/{node_id}/action")
 def node_action(node_id: int, body: NodeActionIn, user: dict = Depends(current_user)):
     row = _node_or_404(node_id)
@@ -473,6 +498,7 @@ def node_action(node_id: int, body: NodeActionIn, user: dict = Depends(current_u
         raise HTTPException(status_code=422, detail="عملیات نامعتبر است.")
     if not row["present"]:
         raise HTTPException(status_code=409, detail="این نود روی سرور پیدا نشد.")
+    _ensure_not_deleting(node_id)
     server = _server_or_404(int(row["server_id"]))
     command = _create_command(server, f"node.{action}", {"key": row["node_key"]}, user)
     return {"command": command}
@@ -483,6 +509,7 @@ def node_logs(node_id: int, body: NodeLogsIn, user: dict = Depends(current_user)
     row = _node_or_404(node_id)
     if not row["present"]:
         raise HTTPException(status_code=409, detail="این نود روی سرور پیدا نشد.")
+    _ensure_not_deleting(node_id)
     lines = max(20, min(1000, int(body.lines or 120)))
     server = _server_or_404(int(row["server_id"]))
     command = _create_command(server, "node.logs", {"key": row["node_key"], "lines": lines}, user)

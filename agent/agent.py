@@ -72,6 +72,21 @@ DOCKER_PS_FORMAT = (
     '{{.Label "com.docker.compose.project.working_dir"}}\t{{.ID}}'
 )
 
+# Node deletion safety guards. Only names/paths matching these patterns are
+# ever touched, and paths outside the agent's opt dir or standard data-dir
+# locations are rejected or left in place.
+SAFE_NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+PROTECTED_DELETE_PATHS = {
+    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media",
+    "/mnt", "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp",
+    "/usr", "/var", "/var/cache", "/var/lib", "/var/log", "/var/run",
+}
+PROTECTED_DATA_PARENTS = {
+    "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/media",
+    "/mnt", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr",
+    "/var", "/var/log", "/var/run",
+}
+
 _VERBOSE = False
 
 
@@ -1004,6 +1019,7 @@ class Agent:
         )
         self.state_dir = state_dir or str(cfg.get("state_dir") or DEFAULT_STATE_DIR)
         self.opt_dir = opt_dir or str(cfg.get("opt_dir") or "/opt")
+        self.systemd_dir = str(cfg.get("systemd_dir") or "/etc/systemd/system")
         self.once = once
         self.register_only = register_only
 
@@ -1018,6 +1034,7 @@ class Agent:
         self.policies: Dict[str, Dict[str, Any]] = {}
         self.nodes_lock = threading.RLock()
         self.action_lock = threading.Lock()
+        self._deleting_keys: set = set()
         self.state_lock = threading.RLock()
         self.stop_event = threading.Event()
         self.wake = threading.Event()
@@ -1341,6 +1358,8 @@ class Agent:
         new_nodes: List[Node] = []
         with self.nodes_lock:
             for key, meta in descs.items():
+                if key in self._deleting_keys:
+                    continue
                 node = self.nodes.get(key)
                 if node is None:
                     node = Node(key=key, kind=meta["kind"], name=meta["name"], mode=meta["mode"])
@@ -1775,6 +1794,9 @@ class Agent:
                 # caught by refresh_states + the next evaluation tick.
                 continue
             with self.action_lock:
+                with self.nodes_lock:
+                    if self.nodes.get(node.key) is not node:
+                        continue
                 fresh_reason = self._limit_reason(node, policy, self.now())
                 if fresh_reason and node.state == "running":
                     ok, msg, state = self._service_action(node, "stop")
@@ -2087,6 +2109,306 @@ class Agent:
             return True, output, ""
         return False, output, tail_text(res.err or res.out, 300) or f"exit code {res.rc}"
 
+    # -- node deletion ----------------------------------------------------- #
+
+    @staticmethod
+    def _norm_delete_path(raw: Any) -> str:
+        text = str(raw or "").strip()
+        if not text or "\x00" in text or not os.path.isabs(text):
+            return ""
+        pieces = text.replace("\\", "/").split("/")
+        if ".." in pieces or "." in pieces:
+            return ""
+        return os.path.normpath(os.path.abspath(text))
+
+    @staticmethod
+    def _delete_path_tail(path: str) -> str:
+        text = (path or "").replace("\\", "/")
+        if len(text) >= 2 and text[1] == ":" and text[2:3] == "/":
+            text = text[2:]
+        return text or "/"
+
+    def _safe_app_dir(self, raw: Any) -> str:
+        path = self._norm_delete_path(raw)
+        if not path:
+            return ""
+        base = os.path.normpath(os.path.abspath(self.opt_dir))
+        if path == base:
+            return ""
+        try:
+            if os.path.commonpath([base, path]) != base:
+                return ""
+        except ValueError:
+            return ""
+        base_real = os.path.realpath(base)
+        real = os.path.realpath(path)
+        try:
+            if os.path.commonpath([base_real, real]) != base_real:
+                return ""
+        except ValueError:
+            return ""
+        if os.path.normcase(real) == os.path.normcase(base_real):
+            return ""
+        # Reject any symlink below the managed opt dir so cleanup cannot
+        # escape to another directory through a link.
+        rel = os.path.relpath(path, base)
+        cur = base
+        for part in rel.split(os.sep):
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                return ""
+        return path
+
+    def _data_dir_ok(self, path: str, name: str) -> bool:
+        if not path or os.path.basename(path) != name:
+            return False
+        tail = self._delete_path_tail(path)
+        parts = [p for p in tail.split("/") if p]
+        if len(parts) < 2 or tail in PROTECTED_DELETE_PATHS:
+            return False
+        parent = self._delete_path_tail(os.path.dirname(path))
+        if parent in PROTECTED_DATA_PARENTS:
+            return False
+        # Never delete data next to (or above) the managed application root.
+        base = os.path.normpath(os.path.abspath(self.opt_dir))
+        base_real = os.path.realpath(base)
+        try:
+            if os.path.commonpath([base, path]) == base:
+                return False
+        except ValueError:
+            pass
+        try:
+            if os.path.commonpath([base_real, os.path.realpath(path)]) == base_real:
+                return False
+        except ValueError:
+            pass
+        return True
+
+    def _safe_data_dir(self, raw: Any, name: str) -> str:
+        path = self._norm_delete_path(raw)
+        if not path or os.path.islink(path) or not self._data_dir_ok(path, name):
+            return ""
+        # Symlinked ancestors are rejected rather than followed.
+        if os.path.normcase(os.path.realpath(path)) != os.path.normcase(path):
+            return ""
+        return path
+
+    def _validate_delete_meta(self, meta: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+        bad = "اطلاعات نود برای حذف معتبر نیست."
+        name = str(meta.get("name") or "").strip()
+        kind = str(meta.get("kind") or "").strip().lower()
+        mode = str(meta.get("mode") or "").strip().lower()
+        if not name or not SAFE_NODE_NAME_RE.match(name) or name in (".", ".."):
+            return {}, bad
+        if kind not in ("pasarguard", "rebecca") or mode not in ("docker", "binary"):
+            return {}, bad
+        service = str(meta.get("service_name") or "").strip()
+        if service and service not in (f"{name}.service", f"{name}-service.service"):
+            return {}, bad
+        container = str(meta.get("container_name") or "").strip()
+        if mode == "docker":
+            if not container or not SAFE_NODE_NAME_RE.match(container):
+                return {}, bad
+        else:
+            container = ""
+        raw_app = str(meta.get("app_dir") or "").strip()
+        app_dir = ""
+        if raw_app:
+            app_dir = self._safe_app_dir(raw_app)
+            if not app_dir:
+                return {}, bad
+        raw_data = str(meta.get("data_dir") or "").strip()
+        data_dir = self._safe_data_dir(raw_data, name) if raw_data else ""
+        return {
+            "name": name,
+            "kind": kind,
+            "mode": mode,
+            "service_name": service,
+            "container_name": container,
+            "app_dir": app_dir,
+            "data_dir": data_dir,
+            "data_dir_skipped": bool(raw_data and not data_dir),
+        }, ""
+
+    def _delete_conflict(self, key: str, meta: Dict[str, Any]) -> bool:
+        app = meta.get("app_dir") or ""
+        data = meta.get("data_dir") or ""
+        with self.nodes_lock:
+            others = [node for k, node in self.nodes.items() if k != key]
+        for node in others:
+            if meta.get("container_name") and node.mode == "docker" and node.container_name == meta["container_name"]:
+                return True
+            if meta.get("service_name") and node.service_name == meta["service_name"]:
+                return True
+            if app and node.app_dir and os.path.normpath(os.path.abspath(node.app_dir)) == app:
+                return True
+            if data and node.data_dir and os.path.normpath(os.path.abspath(node.data_dir)) == data:
+                return True
+        return False
+
+    def _stop_node_unit(self, unit: str, notes: List[str]) -> bool:
+        res = run_cmd(["systemctl", "disable", "--now", unit], timeout=30)
+        notes.append(f"systemctl disable --now {unit}: rc={res.rc}")
+        if res.rc == 0:
+            return True
+        notes.append(tail_text(res.err or res.out, 200))
+        res2 = run_cmd(["systemctl", "stop", unit], timeout=20)
+        notes.append(f"systemctl stop {unit}: rc={res2.rc}")
+        if res2.rc == 0:
+            return True
+        notes.append(tail_text(res2.err or res2.out, 200))
+        probe = run_cmd(["systemctl", "is-active", unit], timeout=5)
+        state = ""
+        for line in probe.out.splitlines():
+            if line.strip():
+                state = line.strip().lower()
+                break
+        notes.append(f"systemctl is-active {unit}: {state or 'unknown'}")
+        probe_err = (probe.err or probe.out or "").lower()
+        if state in ("inactive", "failed", "dead", "unknown", ""):
+            return any(
+                marker in probe_err
+                for marker in ("not-found", "not found", "could not be found", "not loaded")
+            ) or state in ("inactive", "failed", "dead")
+        return False
+
+    def _remove_delete_path(self, path: str, label: str, notes: List[str]) -> str:
+        if not path:
+            return ""
+        try:
+            if os.path.islink(path):
+                os.unlink(path)
+                notes.append(f"removed {label} symlink {path}")
+            elif os.path.isdir(path):
+                shutil.rmtree(path)
+                notes.append(f"removed {label} {path}")
+            elif os.path.lexists(path):
+                os.unlink(path)
+                notes.append(f"removed {label} file {path}")
+            else:
+                notes.append(f"{label} already absent: {path}")
+        except OSError as exc:
+            notes.append(f"could not remove {label} {path}: {exc}")
+            return f"could not remove {label} {path}: {exc}"
+        return ""
+
+    def _remove_node_deployment(self, meta: Dict[str, Any]) -> Tuple[bool, str, str]:
+        notes: List[str] = []
+        unit = meta.get("service_name") or ""
+        if unit:
+            if not shutil.which("systemctl"):
+                return False, "\n".join(notes), "سرویس systemd این نود متوقف نشد؛ حذف انجام نشد."
+            if not self._stop_node_unit(unit, notes):
+                return False, "\n".join(notes), "سرویس systemd این نود متوقف نشد؛ حذف انجام نشد."
+            unit_path = os.path.join(self.systemd_dir, unit)
+            if os.path.lexists(unit_path):
+                try:
+                    os.unlink(unit_path)
+                    notes.append(f"removed unit file {unit_path}")
+                except OSError as exc:
+                    notes.append(f"could not remove unit file {unit_path}: {exc}")
+                    return False, "\n".join(notes), f"could not remove unit file {unit_path}: {exc}"
+            res = run_cmd(["systemctl", "daemon-reload"], timeout=15)
+            notes.append(f"systemctl daemon-reload: rc={res.rc}")
+
+        if meta["mode"] == "docker":
+            container = meta["container_name"]
+            if not shutil.which("docker"):
+                notes.append("docker not available")
+                return False, "\n".join(notes), f"docker is not available; could not remove container {container}"
+            res = run_cmd(["docker", "rm", "-f", container], timeout=30)
+            notes.append(f"docker rm -f {container}: rc={res.rc}")
+            if res.rc != 0:
+                detail = tail_text(res.err or res.out, 250)
+                notes.append(detail)
+                low = ((res.err or "") + " " + (res.out or "")).lower()
+                if not any(marker in low for marker in ("no such container", "no such object", "not found")):
+                    return False, "\n".join(notes), f"could not remove container {container}: {detail or f'exit code {res.rc}'}"
+
+        if meta.get("app_dir"):
+            error = self._remove_delete_path(meta["app_dir"], "app dir", notes)
+            if error:
+                return False, "\n".join(notes), error
+        if meta.get("data_dir"):
+            error = self._remove_delete_path(meta["data_dir"], "data dir", notes)
+            if error:
+                return False, "\n".join(notes), error
+        elif meta.get("data_dir_skipped"):
+            notes.append("data dir left in place (outside safe standard location)")
+        notes.append(f"deleted node {meta['kind']}:{meta['name']}")
+        return True, "\n".join(notes), ""
+
+    def _handle_node_delete(self, payload: Dict[str, Any]) -> Tuple[bool, str, str]:
+        key = str(payload.get("key") or "").strip()
+        with self.nodes_lock:
+            node = self.nodes.get(key) if key else None
+            if node is not None:
+                meta_raw = {
+                    "kind": node.kind,
+                    "name": node.name,
+                    "mode": node.mode,
+                    "service_name": node.service_name,
+                    "container_name": node.container_name,
+                    "app_dir": node.app_dir,
+                    "data_dir": node.data_dir,
+                }
+            else:
+                meta_raw = {
+                    "kind": payload.get("kind"),
+                    "name": payload.get("name"),
+                    "mode": payload.get("mode"),
+                    "service_name": payload.get("service_name"),
+                    "container_name": payload.get("container_name"),
+                    "app_dir": payload.get("app_dir"),
+                    "data_dir": payload.get("data_dir"),
+                }
+        if not key:
+            return False, "", "اطلاعات نود برای حذف معتبر نیست."
+        meta, error = self._validate_delete_meta(meta_raw)
+        if error:
+            return False, "", error
+        if self._delete_conflict(key, meta):
+            return False, "", "منابع این نود با نود دیگری مشترک است؛ حذف انجام نشد."
+
+        live: Optional[Node] = None
+        saved_policy: Optional[Dict[str, Any]] = None
+        with self.nodes_lock:
+            if key in self._deleting_keys:
+                return False, "", "حذف این نود در حال انجام است."
+            self._deleting_keys.add(key)
+            live = self.nodes.pop(key, None)
+        if live is not None:
+            saved_policy = self.policies.pop(key, None)
+
+        ok = False
+        notes = ""
+        error = ""
+        try:
+            with self.action_lock:
+                ok, notes, error = self._remove_node_deployment(meta)
+        except Exception as exc:  # pragma: no cover - defensive
+            error = f"{type(exc).__name__}: {exc}"
+        if ok:
+            with self.state_lock:
+                self.saved_state.pop(key, None)
+            with self.nodes_lock:
+                self.policies.pop(key, None)
+            self.state_dirty = True
+            self.save_state(force=True)
+            log(f"deleted node {key}")
+        else:
+            if live is not None:
+                with self.nodes_lock:
+                    if key not in self.nodes:
+                        self.nodes[key] = live
+                if saved_policy is not None:
+                    self.policies[key] = saved_policy
+        with self.nodes_lock:
+            self._deleting_keys.discard(key)
+        if ok:
+            return True, notes, ""
+        return False, notes, error or "خطای نامشخص"
+
     def _update_agent(self) -> Tuple[bool, str, str]:
         try:
             source = self.http_get_text("/agent.py", timeout=25.0)
@@ -2162,6 +2484,8 @@ class Agent:
             return self._handle_node_action(kind.split(".", 1)[1], str(payload.get("key") or ""))
         if kind == "node.logs":
             return self._handle_node_logs(payload)
+        if kind == "node.delete":
+            return self._handle_node_delete(payload)
         return False, "", f"دستور پشتیبانی‌نشده: {kind}"
 
     def command_loop(self) -> None:

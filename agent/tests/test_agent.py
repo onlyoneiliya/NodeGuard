@@ -1695,3 +1695,477 @@ def test_collect_node_metrics_throttles_docker_stats(make_agent, monkeypatch):
     # Forced refresh always queries docker stats.
     a.collect_node_metrics(force=True)
     assert len(calls) == 3
+
+
+# --------------------------------------------------------------------------- #
+# Node deletion
+# --------------------------------------------------------------------------- #
+
+
+class DeleteEnv:
+    """Fake systemctl/docker runner for node deletion tests."""
+
+    def __init__(self, disable_rc=0, stop_rc=0, active="inactive", docker_rc=0,
+                 docker_err="", unit_present=True, docker_present=True):
+        self.disable_rc = disable_rc
+        self.stop_rc = stop_rc
+        self.active = active
+        self.docker_rc = docker_rc
+        self.docker_err = docker_err
+        self.unit_present = unit_present
+        self.docker_present = docker_present
+        self.calls = []
+
+    def which(self, name):
+        if name == "systemctl":
+            return "/usr/bin/systemctl"
+        if name == "docker" and self.docker_present:
+            return "/usr/bin/docker"
+        return None
+
+    def run(self, args, timeout=10.0, input_text=None, env=None):
+        args = list(args)
+        self.calls.append(args)
+        if args[0] == "systemctl":
+            verb = args[1] if len(args) > 1 else ""
+            unit = args[-1] if len(args) > 2 else ""
+            if verb == "disable":
+                if not self.unit_present:
+                    return CmdResult(1, "", f"Failed to disable unit: Unit file {unit} does not exist.")
+                return CmdResult(self.disable_rc, "", "" if self.disable_rc == 0 else "Failed to disable unit")
+            if verb == "stop":
+                if not self.unit_present:
+                    return CmdResult(1, "", f"Unit {unit} not loaded.")
+                return CmdResult(self.stop_rc, "", "" if self.stop_rc == 0 else "Failed to stop unit")
+            if verb == "is-active":
+                if not self.unit_present:
+                    return CmdResult(3, "inactive\n", f"Unit {unit} could not be found.")
+                out = f"{self.active}\n" if self.active else ""
+                return CmdResult(0 if self.active == "active" else 3, out, "")
+            if verb == "daemon-reload":
+                return CmdResult(0, "", "")
+        if args[:3] == ["docker", "rm", "-f"]:
+            return CmdResult(self.docker_rc, "", self.docker_err)
+        return CmdResult(1, "", "unexpected call: " + " ".join(args))
+
+
+def setup_delete_node(a, tmp_path, name="pg-node", kind="pasarguard", mode="docker",
+                      key=None, service=None, container=None, data_parent=None,
+                      with_files=True):
+    node = Node(key or f"{kind}:{name}", kind, name, mode)
+    if service is not None:
+        node.service_name = service
+    elif mode == "docker":
+        node.service_name = f"{name}-service.service"
+    else:
+        node.service_name = f"{name}.service"
+    node.container_name = ("node" if mode == "docker" else "") if container is None else container
+    app_dir = Path(a.opt_dir) / name
+    node.app_dir = str(app_dir)
+    if data_parent is None:
+        data_parent = tmp_path / "data"
+    node.data_dir = str(Path(data_parent) / name)
+    node.state = "running"
+    with a.nodes_lock:
+        a.nodes[node.key] = node
+    if with_files:
+        app_dir.mkdir(parents=True, exist_ok=True)
+        (app_dir / "config.yml").write_text("x=1", encoding="utf-8")
+        Path(node.data_dir).mkdir(parents=True, exist_ok=True)
+        (Path(node.data_dir) / "state.db").write_text("data", encoding="utf-8")
+    return node
+
+
+def delete_payload(node, **overrides):
+    payload = {
+        "key": node.key,
+        "kind": node.kind,
+        "name": node.name,
+        "mode": node.mode,
+        "service_name": node.service_name,
+        "container_name": node.container_name,
+        "app_dir": node.app_dir,
+        "data_dir": node.data_dir,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_node_delete_docker_end_to_end(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir()
+    a.systemd_dir = str(systemd_dir)
+    node = setup_delete_node(a, tmp_path, name="pg-node")
+    unit_file = systemd_dir / node.service_name
+    unit_file.write_text("[Unit]\n", encoding="utf-8")
+    a.policies[node.key] = {"limit_bytes": 123}
+    a.saved_state[node.key] = {"auto_stopped": True, "traffic": {"total": 5}}
+    a.state_dirty = True
+    a.save_state()
+    env = DeleteEnv(active="inactive", unit_present=True)
+    monkeypatch.setattr(agent.shutil, "which", env.which)
+    monkeypatch.setattr(agent, "run_cmd", env.run)
+
+    ok, out, err = a.handle_command("node.delete", delete_payload(node))
+    assert (ok, err) == (True, "")
+    assert "deleted node pasarguard:pg-node" in out
+    assert "removed app dir" in out and "removed data dir" in out
+    assert not unit_file.exists()
+    assert not Path(node.app_dir).exists() and not Path(node.data_dir).exists()
+    assert node.key not in a.nodes and node.key not in a.policies and node.key not in a.saved_state
+    assert a._deleting_keys == set()
+    saved = json.loads(Path(a.state_dir, "state.json").read_text(encoding="utf-8"))
+    assert node.key not in saved["nodes"]
+    assert a.build_heartbeat()["nodes"] == []
+
+    # systemd teardown happens before the container is removed.
+    assert ["systemctl", "disable", "--now", node.service_name] in env.calls
+    assert ["systemctl", "daemon-reload"] in env.calls
+    assert ["docker", "rm", "-f", "node"] in env.calls
+    assert env.calls.index(["systemctl", "disable", "--now", node.service_name]) < env.calls.index(
+        ["docker", "rm", "-f", "node"]
+    )
+
+
+def test_node_delete_binary_uses_systemd_only(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir()
+    a.systemd_dir = str(systemd_dir)
+    node = setup_delete_node(a, tmp_path, name="rebec", kind="rebecca", mode="binary")
+    unit_file = systemd_dir / "rebec.service"
+    unit_file.write_text("[Unit]\n", encoding="utf-8")
+    env = DeleteEnv(active="inactive", unit_present=True)
+    monkeypatch.setattr(agent.shutil, "which", env.which)
+    monkeypatch.setattr(agent, "run_cmd", env.run)
+
+    ok, out, err = a.handle_command("node.delete", delete_payload(node))
+    assert (ok, err) == (True, "")
+    assert ["systemctl", "disable", "--now", "rebec.service"] in env.calls
+    assert ["systemctl", "daemon-reload"] in env.calls
+    assert not [c for c in env.calls if c[0] == "docker"]
+    assert not unit_file.exists()
+    assert not Path(node.app_dir).exists() and not Path(node.data_dir).exists()
+    assert node.key not in a.nodes
+
+
+def test_node_delete_metadata_validation(make_agent, tmp_path):
+    a = make_agent()
+    base = {
+        "key": "pasarguard:pg-node",
+        "kind": "pasarguard",
+        "name": "pg-node",
+        "mode": "docker",
+        "service_name": "pg-node-service.service",
+        "container_name": "node",
+        "app_dir": str(Path(a.opt_dir) / "pg-node"),
+        "data_dir": str(tmp_path / "data" / "pg-node"),
+    }
+    meta, err = a._validate_delete_meta(base)
+    assert err == "" and meta["name"] == "pg-node" and meta["app_dir"] == base["app_dir"]
+    assert meta["data_dir"] == base["data_dir"] and meta["data_dir_skipped"] is False
+
+    bad_cases = [
+        {"key": ""},
+        {"name": "../etc"},
+        {"name": "pg node"},
+        {"name": "."},
+        {"name": "pg/node"},
+        {"kind": "unknown"},
+        {"mode": "weird"},
+        {"service_name": "other.service"},
+        {"service_name": "pg-node-other.service"},
+        {"container_name": ""},
+        {"container_name": "../node"},
+        {"container_name": "bad container"},
+        {"app_dir": str(tmp_path / "outside" / "pg-node")},
+        {"app_dir": a.opt_dir},
+        {"app_dir": str(Path(a.opt_dir) / "pg-node" / ".." / "other")},
+        {"app_dir": "relative/path"},
+        {"app_dir": "/opt/pg-node"},
+    ]
+    for case in bad_cases:
+        payload = dict(base)
+        payload.update(case)
+        ok, out, err = a._handle_node_delete(payload)
+        assert ok is False and err == "اطلاعات نود برای حذف معتبر نیست.", case
+        assert out == ""
+
+    # Service names allowed are only <name>.service / <name>-service.service.
+    binary = dict(base, mode="binary", service_name="pg-node.service", container_name="")
+    assert a._validate_delete_meta(binary)[1] == ""
+    binary["service_name"] = "pg-node-service.service"
+    assert a._validate_delete_meta(binary)[1] == ""
+
+    # docker mode ignores an absent/raw container only when valid.
+    ok, out, err = a._handle_node_delete({"key": "pasarguard:pg-node"})
+    assert ok is False and err == "اطلاعات نود برای حذف معتبر نیست."
+
+
+def test_node_delete_unsafe_data_dir_is_skipped_with_note(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir()
+    a.systemd_dir = str(systemd_dir)
+    node = setup_delete_node(a, tmp_path, name="pg-node")
+    # Data dir inside the managed opt dir is never deleted automatically.
+    inside_opt = Path(a.opt_dir) / "data" / "pg-node"
+    inside_opt.mkdir(parents=True, exist_ok=True)
+    (inside_opt / "keep.txt").write_text("keep", encoding="utf-8")
+    node.data_dir = str(inside_opt)
+    payload = delete_payload(node)
+    meta, err = a._validate_delete_meta(payload)
+    assert err == "" and meta["data_dir"] == "" and meta["data_dir_skipped"] is True
+
+    env = DeleteEnv(active="inactive", unit_present=False)
+    monkeypatch.setattr(agent.shutil, "which", env.which)
+    monkeypatch.setattr(agent, "run_cmd", env.run)
+    ok, out, err = a.handle_command("node.delete", payload)
+    assert (ok, err) == (True, "")
+    assert "data dir left in place" in out
+    assert (inside_opt / "keep.txt").exists()
+    assert not Path(node.app_dir).exists()
+    assert node.key not in a.nodes
+
+
+def test_node_delete_rejects_symlinked_paths(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    outside = tmp_path / "outside"
+    (outside / "pg-node").mkdir(parents=True)
+    (outside / "pg-node" / "keep.txt").write_text("keep", encoding="utf-8")
+    opt = Path(a.opt_dir)
+    opt.mkdir(parents=True, exist_ok=True)
+    link = opt / "link"
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+        os.symlink(outside / "pg-node", opt / "pg-node2", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this host")
+    calls = []
+    monkeypatch.setattr(agent, "run_cmd", lambda *args, **kwargs: calls.append(args) or CmdResult(0))
+    monkeypatch.setattr(agent.shutil, "which", lambda name: "/usr/bin/systemctl")
+
+    # Symlink in an ancestor below opt escapes to outside.
+    escape = {
+        "key": "pasarguard:pg-node",
+        "kind": "pasarguard",
+        "name": "pg-node",
+        "mode": "docker",
+        "service_name": "pg-node-service.service",
+        "container_name": "node",
+        "app_dir": str(link / "pg-node"),
+        "data_dir": str(tmp_path / "data" / "pg-node"),
+    }
+    ok, out, err = a._handle_node_delete(escape)
+    assert ok is False and err == "اطلاعات نود برای حذف معتبر نیست."
+    assert (outside / "pg-node" / "keep.txt").exists()
+
+    # Final app_dir symlink is rejected too.
+    direct = dict(escape, app_dir=str(opt / "pg-node2"))
+    ok, out, err = a._handle_node_delete(direct)
+    assert ok is False and err == "اطلاعات نود برای حذف معتبر نیست."
+    assert (outside / "pg-node" / "keep.txt").exists() and calls == []
+
+    # Symlinked data_dir is skipped instead of followed.
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(exist_ok=True)
+    try:
+        os.symlink(outside / "pg-node", data_dir / "pg-node", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not permitted on this host")
+    safe_app = str(opt / "pg-node")
+    meta, err = a._validate_delete_meta(dict(escape, app_dir=safe_app, data_dir=str(data_dir / "pg-node")))
+    assert err == "" and meta["data_dir"] == "" and meta["data_dir_skipped"] is True
+
+
+@pytest.mark.parametrize("shared", ["container_name", "service_name", "app_dir", "data_dir"])
+def test_node_delete_rejects_shared_resources(make_agent, tmp_path, monkeypatch, shared):
+    a = make_agent()
+    node = setup_delete_node(a, tmp_path, name="pg-node", with_files=False)
+    other = setup_delete_node(
+        a, tmp_path, name="pg-other", key="pasarguard:pg-other",
+        service="pg-other-service.service", container="other", with_files=False,
+    )
+    setattr(other, shared, getattr(node, shared))
+    calls = []
+    monkeypatch.setattr(agent, "run_cmd", lambda *args, **kwargs: calls.append(args) or CmdResult(0))
+    monkeypatch.setattr(agent.shutil, "which", lambda name: "/usr/bin/systemctl")
+    a.policies[node.key] = {"limit_bytes": 1}
+
+    ok, out, err = a.handle_command("node.delete", delete_payload(node))
+    assert ok is False and err == "منابع این نود با نود دیگری مشترک است؛ حذف انجام نشد."
+    assert calls == []
+    assert a.nodes[node.key] is node and a.nodes[other.key] is other
+    assert a.policies[node.key] == {"limit_bytes": 1}
+
+
+def test_node_delete_stop_failure_restores_node_policy_and_files(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir()
+    a.systemd_dir = str(systemd_dir)
+    node = setup_delete_node(a, tmp_path, name="pg-node")
+    unit_file = systemd_dir / node.service_name
+    unit_file.write_text("[Unit]\n", encoding="utf-8")
+    a.policies[node.key] = {"limit_bytes": 99}
+    a.saved_state[node.key] = {"auto_stopped": False}
+    env = DeleteEnv(disable_rc=1, stop_rc=1, active="active", unit_present=True)
+    monkeypatch.setattr(agent.shutil, "which", env.which)
+    monkeypatch.setattr(agent, "run_cmd", env.run)
+
+    ok, out, err = a.handle_command("node.delete", delete_payload(node))
+    assert ok is False and err == "سرویس systemd این نود متوقف نشد؛ حذف انجام نشد."
+    assert a.nodes[node.key] is node and a.policies[node.key] == {"limit_bytes": 99}
+    assert unit_file.exists()
+    assert Path(node.app_dir).exists() and Path(node.data_dir).exists()
+    assert node.key in a.saved_state and a._deleting_keys == set()
+    assert ["docker", "rm", "-f", "node"] not in env.calls
+
+
+def test_node_delete_partial_failure_then_idempotent_retry(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir()
+    a.systemd_dir = str(systemd_dir)
+    node = setup_delete_node(a, tmp_path, name="pg-node")
+    unit_file = systemd_dir / node.service_name
+    unit_file.write_text("[Unit]\n", encoding="utf-8")
+    a.policies[node.key] = {"limit_bytes": 5}
+    a.saved_state[node.key] = {"auto_stopped": True}
+    env = DeleteEnv(docker_rc=1, docker_err="permission denied", unit_present=True)
+    monkeypatch.setattr(agent.shutil, "which", env.which)
+    monkeypatch.setattr(agent, "run_cmd", env.run)
+
+    payload = delete_payload(node)
+    ok, out, err = a.handle_command("node.delete", payload)
+    assert ok is False and "could not remove container node" in err
+    assert not unit_file.exists()
+    assert Path(node.app_dir).exists() and Path(node.data_dir).exists()
+    assert a.nodes[node.key] is node and a.policies[node.key] == {"limit_bytes": 5}
+
+    # Retry after partial cleanup: the unit file is gone and docker now succeeds.
+    env.unit_present = False
+    env.docker_rc = 0
+    env.docker_err = ""
+    ok, out, err = a.handle_command("node.delete", payload)
+    assert (ok, err) == (True, "")
+    assert not Path(node.app_dir).exists() and not Path(node.data_dir).exists()
+    assert node.key not in a.nodes and node.key not in a.policies and node.key not in a.saved_state
+    assert a._deleting_keys == set()
+
+
+def test_node_delete_missing_live_node_is_idempotent(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    systemd_dir = tmp_path / "systemd"
+    systemd_dir.mkdir()
+    a.systemd_dir = str(systemd_dir)
+    node = setup_delete_node(a, tmp_path, name="pg-node")
+    payload = delete_payload(node)
+    with a.nodes_lock:
+        a.nodes.pop(node.key, None)
+    a.policies[node.key] = {"limit_bytes": 1}
+    a.saved_state[node.key] = {"auto_stopped": True}
+    env = DeleteEnv(
+        disable_rc=1, stop_rc=1, unit_present=False,
+        docker_rc=1, docker_err="Error response from daemon: No such container: node",
+    )
+    monkeypatch.setattr(agent.shutil, "which", env.which)
+    monkeypatch.setattr(agent, "run_cmd", env.run)
+
+    ok, out, err = a.handle_command("node.delete", payload)
+    assert (ok, err) == (True, "")
+    assert "No such container" in out
+    assert not Path(node.app_dir).exists() and not Path(node.data_dir).exists()
+    assert node.key not in a.saved_state and node.key not in a.policies
+    assert a._deleting_keys == set()
+
+    # Running the same request again is a harmless successful no-op.
+    ok2, out2, err2 = a.handle_command("node.delete", payload)
+    assert (ok2, err2) == (True, "")
+    assert "already absent" in out2
+    assert a.nodes == {} and a._deleting_keys == set()
+
+    # Docker failures other than "not found" still fail the command.
+    a2 = make_agent()
+    a2.systemd_dir = str(systemd_dir)
+    env2 = DeleteEnv(disable_rc=1, stop_rc=1, unit_present=False, docker_rc=1, docker_err="daemon is down")
+    monkeypatch.setattr(agent.shutil, "which", env2.which)
+    monkeypatch.setattr(agent, "run_cmd", env2.run)
+    ok3, out3, err3 = a2.handle_command("node.delete", payload)
+    assert ok3 is False and "could not remove container node" in err3 and "daemon is down" in out3
+
+
+def test_node_delete_rejects_duplicate_and_skips_discovery(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    node = setup_delete_node(a, tmp_path, name="pg-node", with_files=False)
+    a._deleting_keys.add(node.key)
+    calls = []
+    monkeypatch.setattr(agent, "run_cmd", lambda *args, **kwargs: calls.append(args) or CmdResult(0))
+    monkeypatch.setattr(agent.shutil, "which", lambda name: "/usr/bin/systemctl")
+
+    ok, out, err = a._handle_node_delete(delete_payload(node))
+    assert ok is False and err == "حذف این نود در حال انجام است."
+    assert calls == [] and a.nodes[node.key] is node
+
+    descs = {
+        "pasarguard:pg-node": {
+            "kind": "pasarguard", "name": "pg-node", "mode": "docker",
+            "service_name": "pg-node-service.service", "container_name": "node",
+            "app_dir": node.app_dir, "data_dir": node.data_dir,
+        }
+    }
+    assert a._apply_discovery(descs) == []
+    assert a.nodes[node.key] is node
+
+
+def test_node_delete_detaches_node_during_cleanup(make_agent, tmp_path, monkeypatch):
+    a = make_agent()
+    node = setup_delete_node(a, tmp_path, name="pg-node", with_files=False)
+    a.policies[node.key] = {"limit_bytes": 1}
+    started = threading.Event()
+    release = threading.Event()
+
+    def fake_remove(meta):
+        started.set()
+        assert release.wait(5)
+        return True, "removed", ""
+
+    monkeypatch.setattr(a, "_remove_node_deployment", fake_remove)
+    result = {}
+    worker = threading.Thread(
+        target=lambda: result.update(zip(("ok", "out", "err"), a._handle_node_delete(delete_payload(node)))),
+        daemon=True,
+    )
+    worker.start()
+    assert started.wait(5)
+    assert node.key not in a.nodes and node.key not in a.policies
+    assert node.key in a._deleting_keys
+
+    # Discovery while deletion is running must not resurrect the node.
+    descs = {
+        "pasarguard:pg-node": {
+            "kind": "pasarguard", "name": "pg-node", "mode": "docker",
+            "service_name": "pg-node-service.service", "container_name": "node",
+            "app_dir": node.app_dir, "data_dir": node.data_dir,
+        }
+    }
+    assert a._apply_discovery(descs) == []
+    assert node.key not in a.nodes
+
+    # A second delete request while the first is running is rejected.
+    dup_ok, dup_out, dup_err = a._handle_node_delete(delete_payload(node))
+    assert dup_ok is False and dup_err == "حذف این نود در حال انجام است."
+
+    # Policy evaluation does nothing for a node detached for deletion.
+    fake_svc = FakeService()
+    monkeypatch.setattr(a, "_service_action", fake_svc)
+    a.evaluate_policies()
+    assert fake_svc.calls == []
+
+    release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert result["ok"] is True and result["err"] == ""
+    assert node.key not in a.nodes and node.key not in a.policies and node.key not in a.saved_state
+    assert a._deleting_keys == set()

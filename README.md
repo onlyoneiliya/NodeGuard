@@ -1,6 +1,6 @@
 # NodeGuard — Centralized Node Management Panel for PasarGuard and Rebecca
 
-NodeGuard is a lightweight, self-contained web panel (FastAPI + SQLite) that connects node servers to a central panel using an **outbound-only** model. A Python agent (standard library only) is installed on each server; it discovers **PasarGuard** (Docker) and **Rebecca** (systemd binary or Docker) nodes, reports server/node resources and traffic, and provides full control from the browser (start/stop/restart, logs, shell, traffic caps, and time limits).
+NodeGuard is a lightweight, self-contained web panel (FastAPI + SQLite) that connects node servers to a central panel using an **outbound-only** model. A Python agent (standard library only) is installed on each server; it discovers **PasarGuard** (Docker) and **Rebecca** (systemd binary or Docker) nodes, reports server/node resources and traffic, and provides full control from the browser (start/stop/restart, node deletion, logs, shell, traffic caps, and time limits).
 
 - Complete Persian (RTL) UI with no CDN or external resources (Vazirmatn fonts are bundled locally in `panel/static/fonts/`).
 - **Bilingual Persian/English UI:** a language switcher on the login/setup screens and in the top bar. Persian is the default, right-to-left, using Vazirmatn; English is left-to-right using the operating system's system font (no extra fonts or libraries, no network requests). All English translations live inside `app.js`, and the selected language is stored in the browser's `localStorage`.
@@ -10,7 +10,7 @@ NodeGuard is a lightweight, self-contained web panel (FastAPI + SQLite) that con
 - Agents connect **only from the node server to the panel**; no inbound port needs to be opened on node servers.
 - **Secret panel path** (e.g. `https://panel.example.com/ng-a1b2c3d4e5f6`): every part of the panel is served only under that path, and every other URL returns a plain 404.
 - One-line interactive installation from GitHub: asks for the port, secret path, HTTP or domain + automatic HTTPS (Caddy + Let's Encrypt), and a one-time 15-minute setup token to set the admin password. Login is password-only (no username required).
-- Versions: panel `1.1`, agent `1.1`, 179 automated tests (101 agent tests + 78 panel tests, including 37 CLI tests). See [Updating](#updating) for the `nodeguard update` command and the one-time installer step for 1.0 and earlier 1.1 installations without the CLI.
+- Versions: panel `1.1`, agent `1.1`, 198 automated tests (115 agent tests + 83 panel tests, including 37 CLI tests). See [Updating](#updating) for the `nodeguard update` command and the one-time installer step for 1.0 and earlier 1.1 installations without the CLI.
 
 ---
 
@@ -364,9 +364,22 @@ Panel pages: **Dashboard, Servers, Nodes, Activity, Settings**, and server/node 
   - **Start / Stop / Restart** (`node.start` / `node.stop` / `node.restart`)
   - **Logs** (`node.logs`): container logs via `docker logs` for Docker nodes, or `journalctl -u <service>` for systemd nodes (line count 20 to 1000, default 120)
   - **Limits** (traffic cap, expiry, enforce, reset usage, display name)
+  - **Delete node** (`node.delete`): available from the node row and the node details page; permanently removes only the selected node deployment from its server (see [Deleting a Node](#deleting-a-node))
 - **Activity:** event history (login/logout, password change, server create/edit/delete, agent enrollment, agent update, commands, node settings changes, etc.).
 - **Settings:** panel public URL, history retention, heartbeat interval, change password, and security/backup notes.
 - **UI language:** a language switcher (Persian/English) on the login page, the initial setup page, and the top bar. Selecting English switches the layout to `ltr` and the font to the system font, and translates all labels, messages, API errors, and fixed agent/panel outputs into English; actual shell command output remains untouched. The language choice is stored in `localStorage` (key `nodeguard.lang`) and defaults to Persian.
+
+### Deleting a Node
+
+The **Delete** button on each node row and **Delete node** on the node details page permanently remove that node's deployment from its server, then remove the node row from the panel.
+
+- **Requirements and confirmation:** the server must be online (the agent performs the cleanup; it never connects inbound), the request requires an authenticated session and the CSRF header, and a confirmation dialog warns that the operation is irreversible.
+- **What is removed:** the node's systemd unit is disabled and stopped, the unit file is deleted and systemd is reloaded (`/etc/systemd/system`), a Docker node's container is force-removed (`docker rm -f`), and the node's application directory and safe data directory are deleted. Only the selected node is affected; other services on the server (including PasarGuard/Rebecca infrastructure, bots, Xray and unrelated containers) are left untouched.
+- **Safety guards:** the agent validates the queued metadata strictly before touching anything. Unit names must match `<name>.service` or `<name>-service.service`, the application directory must be strictly inside the managed `/opt` root with no symlink escapes, and the data directory is only deleted when its basename matches the node name in a safe location outside `/opt` and protected paths. If a data directory is unsafe it is skipped with a note in the command output. Deletion is refused when another node shares the same container, unit, application directory or data directory.
+- **Progress and retries:** while a delete is pending or being processed, duplicate delete requests and start/stop/restart/logs actions for that node return a conflict until it finishes. The agent detaches the node from discovery and limit handling during cleanup so it cannot be resurrected or restarted mid-delete. The command is idempotent and safe to retry after a partial failure or timeout; on success the panel removes the node and its history samples and records a `node.deleted` audit entry, while a failure keeps the node row intact.
+- **Missing nodes:** a node marked missing (`present=0`) on the server can still be deleted using its saved metadata.
+
+> **Warning:** node deletion is destructive and cannot be undone from the panel. Back up any configuration or data you need before deleting a node.
 
 ---
 
@@ -615,6 +628,7 @@ sudo systemctl start nodeguard-panel
 | "Traffic data not received" | The agent has not found the Xray Stats API, or the Xray process is not running inside the container. Check Xray ports with `docker top <container>` and `ss -tlnp`. For containers like PasarGuard that only expose gRPC and do not run Xray separately, this is expected. |
 | Rebecca node shows `unknown` | The `/opt/<name>/bin/rebecca-node` binary exists, but the systemd service `<name>.service` is not installed/enabled; create and enable the service unit on the server before controlling it. |
 | Node logs or control fail | The node must be `present`; Docker nodes need a container name and binary nodes need `service_name`. Check the command error in the panel (details/activity) and the agent log. |
+| Node deletion is rejected or fails | The server must be online; a conflict message means a delete for that node is already in progress. "Node deletion details are invalid" means the saved node metadata failed agent validation (unit/container/app/data path), and the shared-resources message means the node shares a container, service, app directory or data directory with another node. If the systemd service cannot be stopped, nothing else is removed and the node is restored; retry after fixing the service. Partial cleanup is safe to retry. |
 | Agent update does not happen | The panel must serve `PANEL_PATH/agent.py` (check with `curl -fsS http://PANEL/PANEL_PATH/agent.py | grep -m1 AGENT_VERSION`). If the versions are the same, the message "Agent is already up to date" is shown. |
 | Installer health check fails | Check `journalctl -u nodeguard-panel -n 40`; the script probes the actual bind address (`--host`) at `http://HOST:PORT/BASE_PATH/`. |
 | `nodeguard: command not found` | The CLI is installed by the current 1.1+ panel installer (`/usr/local/bin/nodeguard`). If the panel is on 1.0 or an earlier 1.1 build without the CLI, run the one-time `v1.1` installer once (see [First update from 1.0 or an earlier 1.1 build](#first-update-from-10-or-an-earlier-11-build-install-the-current-11-with-the-one-time-installer)); after that `sudo nodeguard update` keeps it updated. |
@@ -662,11 +676,11 @@ python -m pip install -r panel/requirements.txt pytest httpx
 python -m pytest agent/tests panel/tests -q
 ```
 
-- Agent tests: `agent/tests/test_agent.py` (101 tests)
-- Panel tests: `panel/tests/test_panel.py` (41 tests; covering setup token and secret path, password-only login/setup, agent interval settings, login page without footer text and with the "Node management panel" subtitle, bilingual/English catalog, language switch, English pluralization/wording, stop/restart/new-install-token confirmation titles, the mobile responsive viewport/stacked-table layout, and the 1.1 version/agent-update wiring)
+- Agent tests: `agent/tests/test_agent.py` (115 tests, including 14 node-deletion tests for Docker/binary cleanup, metadata validation, symlink escapes, unsafe data directories, shared resources, stop-failure restore, partial-failure retry, missing-node idempotency, duplicate protection and concurrent discovery; the symlink test is skipped on Windows hosts without symlink privileges)
+- Panel tests: `panel/tests/test_panel.py` (46 tests; covering setup token and secret path, password-only login/setup, agent interval settings, login page without footer text and with the "Node management panel" subtitle, bilingual/English catalog, language switch, English pluralization/wording, stop/restart/new-install-token confirmation titles, the mobile responsive viewport/stacked-table layout, 1.1 version/agent-update wiring, and node deletion authorization, validation, queueing, duplicate blocking, result handling, late success, audit logging and UI translations)
 - CLI tests: `panel/tests/test_nodeguard_cli.py` (37 tests; covering version comparison, config/env overrides, SQLite and agent summaries, access detection, GitHub release lookup and download fallbacks, safe archive extraction, source verification, database/code backup and restore, rollback on installer/version/service failure, `status`/`version`, color/TTY/ASCII output and argument parsing)
 
-**179 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel and CLI tests use a temporary database, fake source archives and mocked installers/network calls and do not touch any real service or the network.
+**198 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel and CLI tests use a temporary database, fake source archives and mocked installers/network calls and do not touch any real service or the network.
 
 Example on a server with a dedicated virtualenv:
 
