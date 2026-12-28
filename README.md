@@ -1,50 +1,50 @@
-# NodeGuard — پنل مرکزی مدیریت نودهای PasarGuard و Rebecca
+# NodeGuard — Centralized Node Management Panel for PasarGuard and Rebecca
 
-NodeGuard یک پنل وب سبک و مستقل (FastAPI + SQLite) برای اتصال سرورهای نود به یک پنل مرکزی به‌صورت **خروجی‌محور** است. روی هر سرور یک ایجنت پایتون (فقط با کتابخانه استاندارد) نصب می‌شود که نودهای **PasarGuard** (داکر) و **Rebecca** (باینری systemd یا داکر) را شناسایی می‌کند، ترافیک و منابع سرور/نود را گزارش می‌دهد و امکان کنترل کامل (روشن/توقف/ری‌استارت، لاگ، شل، سقف ترافیک و محدودیت زمانی) را از داخل مرورگر فراهم می‌کند.
+NodeGuard is a lightweight, self-contained web panel (FastAPI + SQLite) that connects node servers to a central panel using an **outbound-only** model. A Python agent (standard library only) is installed on each server; it discovers **PasarGuard** (Docker) and **Rebecca** (systemd binary or Docker) nodes, reports server/node resources and traffic, and provides full control from the browser (start/stop/restart, logs, shell, traffic caps, and time limits).
 
-- رابط کاربری کامل فارسی و راست‌به‌چپ، بدون هیچ CDN یا منبع خارجی (فونت Vazirmatn به‌صورت بومی در `panel/static/fonts/`).
-- رابط کاربری **دوزبانه فارسی/انگلیسی**: کلید تغییر زبان در صفحه ورود/راه‌اندازی و نوار بالای پنل؛ فارسی پیش‌فرض و راست‌به‌چپ با Vazirmatn، انگلیسی چپ‌به‌راست با فونت سیستمی سیستم‌عامل (بدون فونت یا کتابخانه اضافه، بدون درخواست شبکه). کل ترجمه انگلیسی داخل همان `app.js` است و زبان انتخاب‌شده در `localStorage` مرورگر ذخیره می‌شود.
-- صفحه ورود ساده: زیر نام NodeGuard عنوان «پنل مدیریت نودها» نمایش داده می‌شود و متن توضیحی پایین کارت ورود حذف شده است.
-- ایجنت‌ها **فقط از سمت سرور نود به پنل** متصل می‌شوند؛ لازم نیست روی سرورهای نود هیچ پورتی برای ورود باز کنید.
-- **مسیر مخفی پنل** (مثلاً `https://panel.example.com/ng-a1b2c3d4e5f6`): همه بخش‌های پنل فقط زیر همان مسیر سرو می‌شوند و هر آدرس دیگری ۴۰۴ ساده برمی‌گرداند.
-- نصب تعاملی تک‌خطی از GitHub: پرسش پورت، مسیر مخفی، HTTP یا دامنه + HTTPS خودکار (Caddy + Let's Encrypt) و توکن راه‌اندازی یک‌بارمصرف ۱۵ دقیقه‌ای برای تعریف رمز عبور مدیر. ورود به پنل فقط با رمز عبور است (نام کاربری لازم نیست).
-- نسخه‌ها: پنل `1`، ایجنت `1`، ۱۴۰ تست خودکار (۱۰۱ تست ایجنت + ۳۹ تست پنل).
-
----
-
-## فهرست
-
-1. [معماری](#معماری)
-2. [پیش‌نیازها](#پیش‌نیازها)
-3. [نصب پنل (اسکریپت تعاملی، توکن راه‌اندازی و مسیر مخفی)](#نصب-پنل)
-4. [مسیرها و سرویس‌ها](#مسیرها-و-سرویس‌ها)
-5. [ورود و امنیت اولیه](#ورود-و-امنیت-اولیه)
-6. [افزودن سرور و نصب ایجنت](#افزودن-سرور-و-نصب-ایجنت)
-7. [شناسایی نودها](#شناسایی-نودها)
-8. [سنجش ترافیک و بازنشانی آن](#سنجش-ترافیک-و-بازنشانی-آن)
-9. [سقف ترافیک، انقضا و رفتار خودکار](#سقف-ترافیک-انقضا-و-رفتار-خودکار)
-10. [کنترل‌ها و قابلیت‌های پنل](#کنترل‌ها-و-قابلیت‌های-پنل)
-11. [تنظیمات](#تنظیمات)
-12. [HTTPS و پروکسی معکوس](#https-و-پروکسی-معکوس)
-13. [به‌روزرسانی](#به‌روزرسانی)
-14. [پشتیبان‌گیری و بازیابی](#پشتیبان‌گیری-و-بازیابی)
-15. [عیب‌یابی](#عیب‌یابی)
-16. [حذف و آزادسازی](#حذف-و-آزادسازی)
-17. [اجرای تست‌ها](#اجرای-تست‌ها)
-18. [ساختار پروژه](#ساختار-پروژه)
-19. [نکات امنیتی](#نکات-امنیتی)
+- Complete Persian (RTL) UI with no CDN or external resources (Vazirmatn fonts are bundled locally in `panel/static/fonts/`).
+- **Bilingual Persian/English UI:** a language switcher on the login/setup screens and in the top bar. Persian is the default, right-to-left, using Vazirmatn; English is left-to-right using the operating system's system font (no extra fonts or libraries, no network requests). All English translations live inside `app.js`, and the selected language is stored in the browser's `localStorage`.
+- Simple login page: the title "Node management panel" appears under the NodeGuard name, and the explanatory text below the login card has been removed.
+- Agents connect **only from the node server to the panel**; no inbound port needs to be opened on node servers.
+- **Secret panel path** (e.g. `https://panel.example.com/ng-a1b2c3d4e5f6`): every part of the panel is served only under that path, and every other URL returns a plain 404.
+- One-line interactive installation from GitHub: asks for the port, secret path, HTTP or domain + automatic HTTPS (Caddy + Let's Encrypt), and a one-time 15-minute setup token to set the admin password. Login is password-only (no username required).
+- Versions: panel `1`, agent `1`, 140 automated tests (101 agent tests + 39 panel tests).
 
 ---
 
-## معماری
+## Table of Contents
+
+1. [Architecture](#architecture)
+2. [Requirements](#requirements)
+3. [Panel Installation](#panel-installation)
+4. [Paths and Services](#paths-and-services)
+5. [Login and Initial Security](#login-and-initial-security)
+6. [Adding a Server and Installing the Agent](#adding-a-server-and-installing-the-agent)
+7. [Node Discovery](#node-discovery)
+8. [Traffic Measurement and Reset](#traffic-measurement-and-reset)
+9. [Traffic Limits, Expiry, and Automatic Behavior](#traffic-limits-expiry-and-automatic-behavior)
+10. [Panel Controls and Features](#panel-controls-and-features)
+11. [Settings](#settings)
+12. [HTTPS and Reverse Proxy](#https-and-reverse-proxy)
+13. [Updating](#updating)
+14. [Backup and Restore](#backup-and-restore)
+15. [Troubleshooting](#troubleshooting)
+16. [Removal and Cleanup](#removal-and-cleanup)
+17. [Running the Tests](#running-the-tests)
+18. [Project Structure](#project-structure)
+19. [Security Notes](#security-notes)
+
+---
+
+## Architecture
 
 ```
-+--------------------------- سرور پنل ---------------------------+
-|  nodeguard-panel.service  (uvicorn / FastAPI, پورت 8080)       |
-|  SQLite WAL در /var/lib/nodeguard/nodeguard.db                 |
-|  /  → SPA فارسی  |  /install.sh  |  /agent.py                  |
-+-------------------------------▲--------------------------------+
-                                │  HTTPS/HTTP (خروجی از نود)
++--------------------------- Panel server ------------------------+
+|  nodeguard-panel.service  (uvicorn / FastAPI, port 8080)        |
+|  SQLite WAL at /var/lib/nodeguard/nodeguard.db                  |
+|  / -> bilingual SPA  |  /install.sh  |  /agent.py              |
++-------------------------------▲---------------------------------+
+                                │  HTTPS/HTTP (outbound from node)
               ┌─────────────────┼─────────────────┐
               │                 │                 │
     +---------+-------+ +-------+-------+ +-------+-------+
@@ -55,110 +55,110 @@ NodeGuard یک پنل وب سبک و مستقل (FastAPI + SQLite) برای ات
     +-----------------+ +-----------------+ +---------------+
 ```
 
-- ایجنت به‌طور پیش‌فرض هر ۳ ثانیه شمارنده ترافیک Xray را می‌خواند و هر ۱۰ ثانیه یک heartbeat به پنل می‌فرستد (هر دو از تنظیمات پنل قابل تغییرند: `sample_interval` بین ۱ تا ۱۰ ثانیه و `push_interval` بین ۲ تا ۶۰ ثانیه). چون شمارنده‌های Xray تجمعی‌اند، کم‌کردن فرکانس نمونه‌برداری مجموع ترافیک را تغییر نمی‌دهد و فقط بار روی سرور نود را کم می‌کند.
-- پنل در پاسخ هر heartbeat، سیاست‌های فعلی (`policies`) و دستورات در انتظار (`commands`) را برمی‌گرداند. ایجنت دستورها را در نخ جداگانه اجرا می‌کند و نتیجه را در heartbeat بعدی گزارش می‌دهد.
-- هیچ پورت ورودی روی سرورهای نود باز نمی‌شود و پنل هرگز مستقیماً به نودها وصل نمی‌شود.
-- ایجنت برای شناسایی و کنترل از `docker`، `systemctl`، `journalctl` و خواندن `/proc` استفاده می‌کند و با `User=root` اجرا می‌شود.
+- By default, the agent reads Xray traffic counters every 3 seconds and sends a heartbeat to the panel every 10 seconds (both are configurable in panel settings: `sample_interval` between 1 and 10 seconds, and `push_interval` between 2 and 60 seconds). Because Xray counters are cumulative, reducing the sampling frequency does not change the total traffic; it only reduces the load on the node server.
+- In response to each heartbeat, the panel returns the current policies (`policies`) and pending commands (`commands`). The agent executes commands in a separate thread and reports the result in the next heartbeat.
+- No inbound port is opened on node servers, and the panel never connects directly to nodes.
+- The agent uses `docker`, `systemctl`, `journalctl`, and `/proc` for discovery and control, and runs as `User=root`.
 
 ---
 
-## پیش‌نیازها
+## Requirements
 
-**سرور پنل (Ubuntu 22.04+ / Debian 12+ توصیه می‌شود):**
+**Panel server (Ubuntu 22.04+ / Debian 12+ recommended):**
 
-- Linux با systemd، دسترسی root، `curl`، Python 3.9 یا بالاتر و پشتیبانی `venv` (اسکریپت در صورت نبودن تلاش می‌کند `python3-venv` را نصب کند).
-- دسترسی خروجی به Internet برای نصب `fastapi==0.115.6` و `uvicorn==0.34.0` از pip (یا تنظیم `PIP_INDEX_URL`).
-- یک پورت آزاد (پیش‌فرض 8080)؛ اگر پشت پروکسی معکوس HTTPS قرار می‌گیرد، می‌توانید با `--host 127.0.0.1` فقط روی loopback گوش دهید.
+- Linux with systemd, root access, `curl`, Python 3.9 or newer, and `venv` support (the script tries to install `python3-venv` if missing).
+- Outbound Internet access to install `fastapi==0.115.6` and `uvicorn==0.34.0` from pip (or set `PIP_INDEX_URL`).
+- One free port (default 8080); if the panel sits behind an HTTPS reverse proxy, you can bind it to loopback only with `--host 127.0.0.1`.
 
-**سرورهای نود (روی هر سرور):**
+**Node servers (on each server):**
 
-- Linux با systemd، Python 3.8+، `curl`، دسترسی root.
-- در صورت وجود نودهای داکری: Docker و `docker` CLI (اسکریپت نصب ایجنت نیازی به نصب داکر ندارد).
-- بدون نیاز به باز کردن هیچ پورت ورودی.
+- Linux with systemd, Python 3.8+, `curl`, and root access.
+- Docker and the `docker` CLI if there are Docker nodes (the agent installer does not need to install Docker).
+- No inbound ports need to be opened.
 
 ---
 
-## نصب پنل
+## Panel Installation
 
-### روش ۱: اسکریپت تعاملی `install.sh` (پیشنهادی)
+### Option 1: Interactive `install.sh` script (recommended)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/onlyoneiliya/NodeGuard/main/install.sh | sudo bash
 ```
 
-یا از داخل پوشه پروژه:
+Or from inside the project directory:
 
 ```bash
 sudo bash install.sh
 ```
 
-سوال‌هایی که به ترتیب پرسیده می‌شوند (روی ترمینال واقعی؛ خروجی هر مرحله هم اعلام می‌شود):
+The questions asked in order (on a real terminal; each step announces what it does):
 
-1. **پورت پنل** (پیش‌فرض `8080`): اگر پورت توسط سرویس دیگری اشغال باشد، نام پروسه را نشان می‌دهد و دوباره می‌پرسد.
-2. **مسیر مخفی پنل** (مثلاً `/ng-a1b2c3d4e5f6`): با Enter خالی، یک مسیر تصادفی ۱۶ کاراکتری ساخته می‌شود؛ در نصب مجدد، مسیر قبلی پیش‌فرض است. مقدار `/` یعنی ریشه (بدون مسیر مخفی).
-3. **روش دسترسی**: `1) HTTP مستقیم روی IP` یا `2) دامنه + HTTPS خودکار (Caddy + Let's Encrypt)`. در حالت دامنه، دامنه و به‌صورت اختیاری ایمیل Let's Encrypt هم پرسیده می‌شود؛ اسکریپت رکورد DNS را بررسی می‌کند، Caddy را در صورت نیاز از مخزن رسمی نصب می‌کند و بلوک مدیریت‌شده دامنه را در `/etc/caddy/Caddyfile` می‌نویسد (بکاپ اولیه: `/var/backups/nodeguard-caddyfile.orig`). بلوک فقط `handle /PATH*` را به پنل پروکسی می‌کند و بقیه آدرس‌ها را با ۴۰۴ پاسخ می‌دهد.
+1. **Panel port** (default `8080`): if the port is already in use by another service, it shows the process name and asks again.
+2. **Secret panel path** (e.g. `/ng-a1b2c3d4e5f6`): pressing Enter generates a random 16-character path; on reinstall, the existing path is the default. `/` means the root (no secret path).
+3. **Access mode**: `1) Direct HTTP on the server IP` or `2) Domain + automatic HTTPS (Caddy + Let's Encrypt)`. In domain mode, you are also asked for the domain and, optionally, a Let's Encrypt email. The script checks the DNS record, installs Caddy from the official repository if needed, and writes the managed domain block into `/etc/caddy/Caddyfile` (initial backup: `/var/backups/nodeguard-caddyfile.orig`). The block proxies only `handle /PATH*` to the panel and answers every other URL with 404.
 
-سپس پنل با یک **توکن راه‌اندازی یک‌بارمصرف ۱۵ دقیقه‌ای** نصب می‌شود (هیچ رمز ادمینی از قبل ساخته نمی‌شود). توکن در خروجی نصب و در `/root/nodeguard-setup-token.txt` (فقط root، مجوز `600`) ذخیره می‌شود. آدرس پنل را باز کنید، توکن را وارد کنید و خودتان رمز عبور مدیر را تعریف کنید؛ با ساخت حساب، توکن باطل می‌شود و ورودهای بعدی فقط با همان رمز عبور انجام می‌شود. اگر توکن منقضی شد:
+The panel is then installed with a **one-time 15-minute setup token** (no admin password is created in advance). The token is printed in the installer output and saved to `/root/nodeguard-setup-token.txt` (root-only, mode `600`). Open the panel URL, enter the token, and choose the admin password yourself. Creating the account invalidates the token, and future logins use only that password. If the token expires:
 
 ```bash
-sudo nodeguard-setup-token            # توکن تازه ۱۵ دقیقه‌ای
-sudo nodeguard-setup-token --ttl 600  # اعتبار دلخواه بین 60 تا 3600 ثانیه
+sudo nodeguard-setup-token            # fresh 15-minute token
+sudo nodeguard-setup-token --ttl 600  # custom lifetime between 60 and 3600 seconds
 ```
 
-گزینه‌های `install.sh`:
+`install.sh` options:
 
-| گزینه | توضیح | پیش‌فرض |
+| Option | Description | Default |
 |---|---|---|
-| `--port PORT` | پورت پنل (1..65535). | `8080` |
-| `--panel-path PATH` | مسیر مخفی پنل؛ `/` یعنی ریشه. | نصب تازه: تصادفی `/ng-...`؛ نصب مجدد: مسیر موجود |
-| `--http` | حالت HTTP مستقیم روی `http://SERVER-IP:PORT/PATH`. | — |
-| `--domain DOMAIN` | حالت دامنه + HTTPS خودکار (Caddy + Let's Encrypt). | — |
-| `--email EMAIL` | ایمیل اختیاری حساب Let's Encrypt. | بدون ایمیل |
-| `--ttl SECONDS` | اعتبار توکن راه‌اندازی (60..3600). | `900` |
-| `--public-url URL` | ذخیره آدرس عمومی پنل (مسیر مخفی در صورت نبودن به آن اضافه می‌شود). | خودکار |
-| `--skip-dns-check` | ادامه حتی اگر DNS دامنه به این سرور اشاره نکند. | خاموش |
-| `--repo-slug OWNER/REPO` / `--ref REF` | مخزن و شاخه GitHub برای دانلود سورس. | `onlyoneiliya/NodeGuard`@`main` |
-| `--source-dir DIR` / `--archive FILE` | نصب از پوشه یا آرشیو محلی. | — |
-| `--non-interactive` | بدون سوال؛ پورت 8080، HTTP، توکن ۱۵ دقیقه‌ای، مسیر تصادفی (یا مسیر موجود). | — |
-| `--dry-run` | فقط بررسی‌ها و نمایش برنامه نصب؛ هیچ تغییری اعمال نمی‌شود. | — |
+| `--port PORT` | Panel port (1..65535). | `8080` |
+| `--panel-path PATH` | Secret panel path; `/` means the root. | Fresh install: random `/ng-...`; reinstall: existing path |
+| `--http` | Direct HTTP mode on `http://SERVER-IP:PORT/PATH`. | — |
+| `--domain DOMAIN` | Domain + automatic HTTPS mode (Caddy + Let's Encrypt). | — |
+| `--email EMAIL` | Optional Let's Encrypt account email. | No email |
+| `--ttl SECONDS` | Setup token lifetime (60..3600). | `900` |
+| `--public-url URL` | Stored public URL of the panel (the secret path is appended if missing). | Automatic |
+| `--skip-dns-check` | Continue even if the domain's DNS does not point to this server. | Off |
+| `--repo-slug OWNER/REPO` / `--ref REF` | GitHub repository and branch/tag to download the source from. | `onlyoneiliya/NodeGuard`@`main` |
+| `--source-dir DIR` / `--archive FILE` | Install from a local directory or archive. | — |
+| `--non-interactive` | No prompts; port 8080, HTTP, 15-minute token, random path (or existing path). | — |
+| `--dry-run` | Only run checks and print the installation plan; change nothing. | — |
 
-نکته‌های حالت دامنه: پورت‌های `80` و `443` باید آزاد باشند یا در اختیار Caddy خود پنل باشند و رکورد A دامنه به IP سرور اشاره کند. اگر مثلاً پورت `443` توسط Xray یا سرویس دیگری اشغال باشد، اسکریپت بدون هیچ تغییری متوقف می‌شود و پیام واضح می‌دهد؛ در این حالت از `--http` با پورت و مسیر مخفی استفاده کنید، یا ابتدا پورت را آزاد کنید. صفحه پیش‌فرض Caddy (در صورت وجود) فقط وقتی حذف می‌شود که فایل Caddyfile چیزی جز بلوک پیش‌فرض `:80` نداشته باشد؛ تنظیمات سفارشی کاربر دست‌نخورده می‌مانند. درخواست‌های HTTP مستقیم به IP سرور یا Host ناشناس هم ۴۰۴ ساده می‌گیرند و درخواست‌های دامنه روی HTTP به HTTPS هدایت می‌شوند.
+Domain-mode notes: ports `80` and `443` must be free or owned by the panel's own Caddy instance, and the domain's A record must point to the server IP. If, for example, port `443` is occupied by Xray or another service, the script stops without making any changes and prints a clear message; in that case use `--http` with a port and secret path, or free the port first. The default Caddy welcome page (if present) is removed only when the Caddyfile contains nothing except the stock `:80` block; custom user configuration is left untouched. Direct-to-IP HTTP requests and unknown Host headers also receive a plain 404, while HTTP requests for the domain are redirected to HTTPS.
 
-### روش ۲: نصب مستقیم پنل با `install-panel.sh`
+### Option 2: Direct panel installation with `install-panel.sh`
 
-پوشه `nodeguard/` را روی سرور کپی کنید (مثلاً با `scp`) و از داخل همان پوشه اجرا کنید:
+Copy the `nodeguard/` directory to the server (e.g. with `scp`) and run from inside it:
 
 ```bash
 sudo bash install-panel.sh --port 8080 --public-url http://SERVER_IP:8080 --base-path /my-secret-panel
 ```
 
-گزینه‌ها:
+Options:
 
-| گزینه | توضیح | پیش‌فرض |
+| Option | Description | Default |
 |---|---|---|
-| `--public-url URL` | آدرس عمومی پنل (شروع با `http://` یا `https://`)؛ در ساخت دستور نصب ایجنت استفاده می‌شود و در تنظیمات ذخیره می‌شود. اگر `--base-path` داشته باشید و مسیر در URL نباشد، خودکار اضافه می‌شود. | خالی |
-| `--base-path PATH` | مسیر مخفی پنل؛ همه مسیرها بیرون آن ۴۰۴ می‌دهند. خالی یا `/` یعنی ریشه. در نصب مجدد بدون این گزینه، مقدار موجود از `/etc/nodeguard/panel.env` حفظ می‌شود. | ریشه |
-| `--host ADDRESS` | آدرس bind برای uvicorn. پشت Caddy/Nginx از `127.0.0.1` استفاده کنید. | `0.0.0.0` |
-| `--port PORT` | پورت bind پنل. | `8080` |
-| `--setup-token` | فقط نصب تازه: هیچ ادمینی ساخته نمی‌شود و یک توکن راه‌اندازی یک‌بارمصرف صادر می‌شود. اگر ادمین از قبل وجود داشته باشد، رمز/کاربر قبلی حفظ و توکن فایل حذف می‌شود. | خاموش |
-| `--setup-ttl SEC` | اعتبار توکن راه‌اندازی (60..3600). | `900` |
-| `--username NAME` | نام کاربری ادمین (نصب بدون `--setup-token`). | `admin` |
-| `--password PASS` | رمز عبور ادمین (حداقل ۸ کاراکتر، نصب بدون `--setup-token`). | تولید تصادفی |
-| `--reset-password` | بازنشانی رمز کاربر ادمین در اجرای مجدد. | خاموش |
-| `-h`, `--help` | راهنما. | — |
+| `--public-url URL` | Public panel URL (starting with `http://` or `https://`); used to build the agent install command and stored in settings. If `--base-path` is set and the path is missing from the URL, it is appended automatically. | Empty |
+| `--base-path PATH` | Secret panel path; all other paths return 404. Empty or `/` means the root. On reinstall without this option, the existing value from `/etc/nodeguard/panel.env` is kept. | Root |
+| `--host ADDRESS` | Bind address for uvicorn. Use `127.0.0.1` behind Caddy/Nginx. | `0.0.0.0` |
+| `--port PORT` | Panel bind port. | `8080` |
+| `--setup-token` | Fresh install only: no admin is created and a one-time setup token is issued. If an admin already exists, the existing password/user is kept and the token file is removed. | Off |
+| `--setup-ttl SEC` | Setup token lifetime (60..3600). | `900` |
+| `--username NAME` | Admin username (install without `--setup-token`). | `admin` |
+| `--password PASS` | Admin password (at least 8 characters, install without `--setup-token`). | Randomly generated |
+| `--reset-password` | Reset the admin password on reinstall. | Off |
+| `-h`, `--help` | Show help. | — |
 
-اسکریپت این کارها را انجام می‌دهد:
+The script:
 
-1. ساخت کاربر سیستم `nodeguard` و کپی برنامه به `/opt/nodeguard`.
-2. ساخت virtualenv در `/opt/nodeguard/venv` و نصب `fastapi` و `uvicorn`.
-3. ایجاد `/var/lib/nodeguard` (مالکیت `nodeguard`، حالت 750) و `/etc/nodeguard/panel.env` (شامل `NODEGUARD_BASE_PATH`).
-4. ساخت دیتابیس، کاربر ادمین یا توکن راه‌اندازی، و ذخیره `--public-url` در تنظیمات.
-5. ساخت، فعال‌سازی و ری‌استارت سرویس `nodeguard-panel.service` و health check روی `http://HOST:PORT/BASE_PATH/`.
-6. نصب دستور کمکی `/usr/local/bin/nodeguard-setup-token` برای صدور مجدد توکن راه‌اندازی.
+1. Creates the `nodeguard` system user and copies the application to `/opt/nodeguard`.
+2. Creates a virtualenv at `/opt/nodeguard/venv` and installs `fastapi` and `uvicorn`.
+3. Creates `/var/lib/nodeguard` (owned by `nodeguard`, mode 750) and `/etc/nodeguard/panel.env` (containing `NODEGUARD_BASE_PATH`).
+4. Initializes the database, creates the admin user or setup token, and stores `--public-url` in settings.
+5. Creates, enables, and restarts `nodeguard-panel.service` and health-checks `http://HOST:PORT/BASE_PATH/`.
+6. Installs the `/usr/local/bin/nodeguard-setup-token` helper to issue a new setup token.
 
-اگر بدون `--setup-token` رمز تولید شود، یک بار در خروجی چاپ می‌شود و در `/root/nodeguard-admin-password.txt` (با مجوز 600) هم ذخیره می‌گردد. اجرای مجدد اسکریپت روی نصب موجود، رمز و کاربر موجود و مسیر مخفی را تغییر نمی‌دهد و خروجی `Password: unchanged` می‌دهد؛ برای تغییر رمز از `--reset-password` یا بخش «تغییر رمز عبور» در تنظیمات پنل استفاده کنید.
+If a password is generated without `--setup-token`, it is printed once in the output and saved to `/root/nodeguard-admin-password.txt` (mode 600). Re-running the script on an existing installation does not change the existing password, user, or secret path, and prints `Password: unchanged`; use `--reset-password` or the "Change password" section in panel settings to change it.
 
-پس از نصب (با فرض مسیر مخفی `/my-secret-panel`):
+After installation (assuming the secret path `/my-secret-panel`):
 
 ```bash
 systemctl status nodeguard-panel
@@ -167,101 +167,101 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/my-secret-panel/
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/                   # 404
 ```
 
-در صورت فعال بودن فایروال (مثلاً UFW) و دسترسی مستقیم از اینترنت:
+If a firewall (e.g. UFW) is active and the panel is accessed directly from the Internet:
 
 ```bash
 ufw allow 8080/tcp
 ```
 
-> توصیه: برای دسترسی از اینترنت، پنل را پشت HTTPS قرار دهید و پورت 8080 را عمومی نکنید (بخش [HTTPS و پروکسی معکوس](#https-و-پروکسی-معکوس)).
+> Recommendation: for Internet access, put the panel behind HTTPS and do not expose port 8080 publicly (see [HTTPS and Reverse Proxy](#https-and-reverse-proxy)).
 
-### مسیر مخفی پنل (`NODEGUARD_BASE_PATH`)
+### Secret panel path (`NODEGUARD_BASE_PATH`)
 
-- مقدار در `/etc/nodeguard/panel.env` به شکل `NODEGUARD_BASE_PATH=/my-secret-panel` ذخیره می‌شود و در `panel/app/basepath.py` اعتبارسنجی می‌گردد.
-- قالب مجاز: بخش‌های جدا شده با `/`، هر بخش با حروف انگلیسی، عدد و `. _ ~ -` (شروع با حرف یا عدد، حداکثر ۶۴ کاراکتر)، کل مسیر حداکثر ۱۶۰ کاراکتر. مقدار خالی یا `/` یعنی ریشه. مقدار نامعتبر باعث خطای واضح در نصب یا `RuntimeError: invalid NODEGUARD_BASE_PATH` در اجرای پنل می‌شود.
-- همه چیز (صفحه UI، `/assets/*`، فونت‌ها، `/api/*`، `/install.sh` و `/agent.py`) فقط زیر همان مسیر در دسترس است و هر آدرس بیرون آن ۴۰۴ ساده (`Not Found`) با `Cache-Control: no-store` می‌گیرد. درخواست دقیقاً برابر مسیر مخفی با `307` به `<PATH>/` (با حفظ query string) هدایت می‌شود.
-- در حالت دامنه، بلوک Caddy تولیدشده توسط `install.sh` فقط `handle /PATH*` را به `127.0.0.1:PORT` پروکسی می‌کند و برای بقیه `respond "Not Found" 404` دارد. بلوک پیش‌فرض `:80` پکیج Caddy (که صفحه خوش‌آمدگویی را روی IP نشان می‌داد) فقط وقتی حذف می‌شود که Caddyfile تنظیم سفارشی دیگری نداشته باشد؛ در این حالت یک بلوک `:80` هم داخل همان بلوک مدیریت‌شده اضافه می‌شود تا درخواست‌های HTTP با Host برابر IP یا Host ناشناس ۴۰۴ ساده بگیرند. درخواست‌های HTTP دامنه همچنان به HTTPS هدایت می‌شوند و تنظیمات سفارشی Caddy دست‌نخورده می‌مانند.
-- UI از طریق `data-base` روی تگ `<html>` (بدون اسکریپت inline، سازگار با CSP) از مسیر مخفی باخبر می‌شود و همه fetchها و آیکون‌ها را با همان پیشوند می‌سازد؛ فونت‌ها هم به‌صورت نسبی از `styles.css` لود می‌شوند.
-- **تغییر مسیر روی نصب موجود:** `sudo bash install.sh --http --port 8080 --panel-path /new-secret` (یا `sudo bash install-panel.sh --base-path /new-secret --port 8080 ...`). چون همه آدرس‌های بیرون مسیر جدید ۴۰۴ می‌شوند، **پیش از تغییر مسیر پنل زنده** باید `panel_url` در `/etc/nodeguard-agent/config.json` روی همه ایجنت‌های متصل به مسیر جدید به‌روز شود و سرویس ایجنت ری‌استارت گردد؛ وگرنه ایجنت‌ها ۴۰۴ می‌گیرند. دستور نصب ایجنت‌هایی که بعداً از پنل ساخته می‌شوند به‌صورت خودکار مسیر مخفی را دارند (`public_url` + `NODEGUARD_BASE_PATH`).
-- **مهم:** مسیر مخفی فقط یک لایه پنهان‌کاری (obscurity) است و جای احراز هویت، رمز قوی و HTTPS را نمی‌گیرد.
+- The value is stored in `/etc/nodeguard/panel.env` as `NODEGUARD_BASE_PATH=/my-secret-panel` and validated in `panel/app/basepath.py`.
+- Allowed format: segments separated by `/`, each segment containing English letters, digits, and `. _ ~ -` (must start with a letter or digit, max 64 characters each), with the whole path at most 160 characters. Empty or `/` means the root. An invalid value causes a clear error at install time or `RuntimeError: invalid NODEGUARD_BASE_PATH` when the panel starts.
+- Everything (the UI, `/assets/*`, fonts, `/api/*`, `/install.sh`, and `/agent.py`) is available only under that path, and every URL outside it receives a plain 404 (`Not Found`) with `Cache-Control: no-store`. A request for the exact secret path is redirected with `307` to `<PATH>/` (preserving the query string).
+- In domain mode, the Caddy block generated by `install.sh` proxies only `handle /PATH*` to `127.0.0.1:PORT` and returns `respond "Not Found" 404` for everything else. The stock Caddy package `:80` block (which showed the welcome page on the IP) is removed only when the Caddyfile has no other custom configuration; in that case a `:80` block is also added inside the managed block so HTTP requests with the IP as Host or an unknown Host get a plain 404. HTTP requests for the domain still redirect to HTTPS, and custom Caddy configuration is left untouched.
+- The UI learns the secret path from `data-base` on the `<html>` tag (no inline script, CSP-friendly) and prefixes all fetches and icons with it; fonts are loaded relative to `styles.css`.
+- **Changing the path on an existing installation:** `sudo bash install.sh --http --port 8080 --panel-path /new-secret` (or `sudo bash install-panel.sh --base-path /new-secret --port 8080 ...`). Because every URL outside the new path returns 404, **before switching the live panel path** you must update `panel_url` in `/etc/nodeguard-agent/config.json` on all connected agents to the new path and restart the agent service; otherwise agents will get 404s. The install command for agents created later from the panel automatically includes the secret path (`public_url` + `NODEGUARD_BASE_PATH`).
+- **Important:** the secret path is only an obscurity layer; it is not a substitute for authentication, a strong password, and HTTPS.
 
 ---
 
-## مسیرها و سرویس‌ها
+## Paths and Services
 
-**پنل:**
+**Panel:**
 
-| مورد | مسیر |
+| Item | Path |
 |---|---|
-| کد برنامه | `/opt/nodeguard` (پنل در `/opt/nodeguard/panel`، ایجنت در `/opt/nodeguard/agent`) |
-| virtualenv | `/opt/nodeguard/venv` |
-| داده و دیتابیس | `/var/lib/nodeguard/nodeguard.db` |
-| تنظیمات محیطی | `/etc/nodeguard/panel.env` |
-| سرویس systemd | `nodeguard-panel.service` |
-| کاربر سیستم | `nodeguard` |
-| فایل رمز اولیه | `/root/nodeguard-admin-password.txt` |
-| توکن راه‌اندازی (فقط تا زمان استفاده/انقضا) | `/root/nodeguard-setup-token.txt` (فقط root، 600) |
-| دستور توکن تازه | `/usr/local/bin/nodeguard-setup-token` |
+| Application code | `/opt/nodeguard` (panel in `/opt/nodeguard/panel`, agent in `/opt/nodeguard/agent`) |
+| Virtualenv | `/opt/nodeguard/venv` |
+| Data and database | `/var/lib/nodeguard/nodeguard.db` |
+| Environment settings | `/etc/nodeguard/panel.env` |
+| systemd service | `nodeguard-panel.service` |
+| System user | `nodeguard` |
+| Initial password file | `/root/nodeguard-admin-password.txt` |
+| Setup token (only until used/expired) | `/root/nodeguard-setup-token.txt` (root-only, 600) |
+| New-token helper | `/usr/local/bin/nodeguard-setup-token` |
 
-**ایجنت (روی سرورهای نود):**
+**Agent (on node servers):**
 
-| مورد | مسیر |
+| Item | Path |
 |---|---|
-| کد ایجنت | `/opt/nodeguard-agent/agent.py` (نسخه قبلی هنگام به‌روزرسانی: `agent.py.bak`) |
-| تنظیمات (0600) | `/etc/nodeguard-agent/config.json` |
-| وضعیت پایدار (0600) | `/var/lib/nodeguard-agent/state.json` |
-| سرویس systemd | `nodeguard-agent.service` |
-| اجرا با کاربر | `root` |
+| Agent code | `/opt/nodeguard-agent/agent.py` (previous version kept as `agent.py.bak` during updates) |
+| Configuration (0600) | `/etc/nodeguard-agent/config.json` |
+| Persistent state (0600) | `/var/lib/nodeguard-agent/state.json` |
+| systemd service | `nodeguard-agent.service` |
+| Runs as user | `root` |
 
 ---
 
-## ورود و امنیت اولیه
+## Login and Initial Security
 
-- آدرس پنل را در مرورگر باز کنید: `http://SERVER_IP:8080/PANEL_PATH/` (مثلاً `http://SERVER_IP:8080/ng-a1b2c3d4e5f6/`). آدرس‌های بدون مسیر مخفی ۴۰۴ می‌دهند.
-- **نصب با توکن راه‌اندازی (پیش‌فرض `install.sh`):** صفحه «راه‌اندازی اولیه» باز می‌شود؛ توکن یک‌بارمصرف ۱۵ دقیقه‌ای را از خروجی نصب یا `/root/nodeguard-setup-token.txt` وارد کنید و رمز عبور مدیر (حداقل ۸ کاراکتر) را خودتان تعریف کنید. با ساخت حساب، توکن باطل می‌شود. اگر توکن منقضی شد با `sudo nodeguard-setup-token` توکن تازه بگیرید.
-- **ورود به پنل فقط با رمز عبور است** و نام کاربری لازم نیست (حساب مدیر به‌صورت پیش‌فرض `admin` نام‌گذاری می‌شود). API همچنان فیلد اختیاری `username` را می‌پذیرد؛ اگر چند کاربر در دیتابیس باشد، رمز با کاربر متناظر تطبیق داده می‌شود.
-- **نصب مستقیم با `install-panel.sh` بدون `--setup-token`:** رمز در خروجی نصب / `/root/nodeguard-admin-password.txt` (کاربر پیش‌فرض `admin`).
-- پس از اولین ورود، از صفحه «تنظیمات» رمز عبور را تغییر دهید.
+- Open the panel URL in a browser: `http://SERVER_IP:8080/PANEL_PATH/` (e.g. `http://SERVER_IP:8080/ng-a1b2c3d4e5f6/`). URLs without the secret path return 404.
+- **Installed with a setup token (the `install.sh` default):** the "Initial setup" page opens; enter the one-time 15-minute token from the installer output or `/root/nodeguard-setup-token.txt` and choose the admin password yourself (at least 8 characters). Creating the account invalidates the token. If the token expires, run `sudo nodeguard-setup-token` for a new one.
+- **Login is password-only** and no username is required (the admin account is named `admin` by default). The API still accepts an optional `username` field; if multiple users exist in the database, the password is matched against the corresponding user.
+- **Direct install with `install-panel.sh` without `--setup-token`:** the password is in the installer output and `/root/nodeguard-admin-password.txt` (default user `admin`).
+- After the first login, change the password on the "Settings" page.
 
-نکات امنیتی پیاده‌سازی‌شده:
+Implemented security properties:
 
-- نشست‌ها با کوکی `HttpOnly` و `SameSite=Lax` (در HTTPS با `Secure`) نگهداری می‌شوند.
-- رمز عبور ادمین با `scrypt` هش می‌شود؛ توکن‌های ایجنت، نصب و راه‌اندازی فقط به‌صورت SHA-256 در دیتابیس ذخیره می‌شوند.
-- توکن راه‌اندازی یک‌بارمصرف است، انقضای ۱۵ دقیقه‌ای دارد (۹۰۰ ثانیه، قابل تنظیم ۶۰..۳۶۰۰) و فقط هش آن در جدول `settings` ذخیره می‌شود؛ APIهای `GET /api/setup/status` و `POST /api/setup` (نیازمند هدر `X-Requested-With: nodeguard` و دارای محدودیت نرخ) فقط تا قبل از ساخت اولین ادمین کار می‌کنند.
-- درخواست‌های تغییردهنده (غیر GET) باید هدر `X-Requested-With: nodeguard` داشته باشند (محافظت CSRF).
-- هدرهای امنیتی (CSP بدون هیچ منبع خارجی، `X-Frame-Options: DENY`، `X-Content-Type-Options: nosniff`، `Referrer-Policy`) روی همه پاسخ‌ها ارسال می‌شوند.
-- محدودیت تلاش ناموفق ورود (۱۰ تلاش در ۱۰ دقیقه به‌ازای هر IP؛ فیلد اختیاری نام کاربری راهی برای دور زدن محدودیت نیست).
-- مسیرهای `/docs`، `/redoc` و `/openapi.json` غیرفعال هستند.
-- مسیر مخفی پنل (`NODEGUARD_BASE_PATH`) همه آدرس‌های بیرون خود را ۴۰۴ می‌کند؛ اما یک لایه پنهان‌کاری است و جای احراز هویت و HTTPS را نمی‌گیرد.
+- Sessions are kept in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS).
+- The admin password is hashed with `scrypt`; agent, install, and setup tokens are stored only as SHA-256 hashes in the database.
+- The setup token is single-use, expires after 15 minutes (900 seconds, configurable 60..3600), and only its hash is stored in the `settings` table. The `GET /api/setup/status` and `POST /api/setup` endpoints (which require the `X-Requested-With: nodeguard` header and are rate-limited) only work before the first admin is created.
+- Mutating requests (anything other than GET) must include the `X-Requested-With: nodeguard` header (CSRF protection).
+- Security headers (CSP with no external resources, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`) are sent on every response.
+- Failed-login rate limiting (10 attempts per 10 minutes per IP; the optional username field cannot bypass the limit).
+- `/docs`, `/redoc`, and `/openapi.json` are disabled.
+- The secret panel path (`NODEGUARD_BASE_PATH`) returns 404 for every URL outside it, but it is an obscurity layer and not a replacement for authentication and HTTPS.
 
 ---
 
-## افزودن سرور و نصب ایجنت
+## Adding a Server and Installing the Agent
 
-1. در پنل به بخش **سرورها** بروید و روی **افزودن سرور** بزنید. نام و در صورت تمایل یادداشت وارد کنید. اگر پنل گواهی TLS معتبر ندارد (self-signed)، گزینه «پنل گواهی TLS معتبر ندارد» را فعال کنید.
-2. پس از ایجاد، یک **دستور نصب یک‌خطی** و **توکن نصب یک‌بارمصرف** با تاریخ انقضا (پیش‌فرض ۲۴ ساعت) نمایش داده می‌شود؛ مثلاً:
+1. In the panel, go to **Servers** and click **Add server**. Enter a name and an optional note. If the panel does not have a valid TLS certificate (self-signed), enable "Panel does not have a valid TLS certificate".
+2. After creation, a **one-line install command** and a **one-time enroll token** with an expiry (24 hours by default) are displayed, for example:
 
 ```bash
 curl -fsSL http://SERVER_IP:8080/PANEL_PATH/install.sh | bash -s -- --panel http://SERVER_IP:8080/PANEL_PATH --token ENROLL_TOKEN
 ```
 
-برای پنل HTTPS با گواهی self-signed (گزینه `--insecure` به ایجنت و `-k` به curl اضافه می‌شود):
+For an HTTPS panel with a self-signed certificate (`--insecure` is added for the agent and `-k` for curl):
 
 ```bash
 curl -kfsSL https://panel.example.com/PANEL_PATH/install.sh | bash -s -- --panel https://panel.example.com/PANEL_PATH --token ENROLL_TOKEN --insecure
 ```
 
-> اگر پنل روی ریشه نصب شده باشد (`NODEGUARD_BASE_PATH` خالی)، `PANEL_PATH` را از آدرس‌ها حذف کنید. پنل هنگام ساخت دستور نصب، مسیر مخفی را خودکار به `public_url` اضافه می‌کند.
+> If the panel is installed at the root (`NODEGUARD_BASE_PATH` empty), remove `PANEL_PATH` from the URLs. When building the install command, the panel automatically appends the secret path to `public_url`.
 
-3. این دستور را روی سرور مقصد **با دسترسی root** اجرا کنید. اسکریپت `install-agent.sh` (که پنل در `PANEL_PATH/install.sh` سرو می‌کند) این اعمال را انجام می‌دهد:
-   - بررسی Python 3.8+ (در صورت نبودن تلاش برای نصب با apt-get).
-   - دانلود سورس ایجنت از `${PANEL_URL}/agent.py` (یعنی `PANEL_PATH/agent.py`) و اعتبارسنجی آن.
-   - نوشتن `/etc/nodeguard-agent/config.json` با مجوز 600.
-   - ثبت سرور در پنل با توکن یک‌بارمصرف ( دریافت `agent_token` و `server_id`).
-   - ساخت و راه‌اندازی `nodeguard-agent.service` و بررسی فعال بودن آن.
-4. به پنل برگردید؛ سرور طی چند ثانیه «آنلاین» می‌شود و نودها به‌صورت خودکار شناسایی می‌شوند.
+3. Run this command on the target server **as root**. The `install-agent.sh` script (served by the panel at `PANEL_PATH/install.sh`) does the following:
+   - Checks for Python 3.8+ (attempts to install it with apt-get if missing).
+   - Downloads the agent source from `${PANEL_URL}/agent.py` (i.e. `PANEL_PATH/agent.py`) and validates it.
+   - Writes `/etc/nodeguard-agent/config.json` with mode 600.
+   - Registers the server with the panel using the one-time token (receives `agent_token` and `server_id`).
+   - Creates and starts `nodeguard-agent.service` and verifies that it is active.
+4. Return to the panel; the server becomes "online" within seconds and nodes are discovered automatically.
 
-توکن نصب با اولین اتصال موفق باطل می‌شود. برای اتصال مجدد یا نصب روی سرور دیگر، از دکمه **توکن نصب جدید** در صفحه جزئیات سرور استفاده کنید (توکن قبلی باطل می‌شود). برای تأیید صحت نصب روی سرور نود:
+The enroll token is invalidated on the first successful connection. To reconnect or install on another server, use the **New install token** button on the server details page (the previous token is invalidated). To verify the installation on the node server:
 
 ```bash
 systemctl status nodeguard-agent
@@ -270,121 +270,120 @@ journalctl -u nodeguard-agent -f
 
 ---
 
-## شناسایی نودها
+## Node Discovery
 
-ایجنت در هر بار discovery و همچنین در پاسخ به دستور `discover` (دکمه «اسکن مجدد» در صفحه سرور)، نودها را از دو منبع پیدا می‌کند:
+On every discovery cycle, and in response to the `discover` command (the "Rescan" button on the server page), the agent finds nodes from two sources:
 
-### ۱) PasarGuard / Rebecca داکری
+### 1) PasarGuard / Rebecca Docker
 
-- کانتینرهایی با ایمیج شامل `pasarguard/node` (نود PasarGuard) یا ایمیج شامل `rebecca` و `node` (نود Rebecca داکر) شناسایی می‌شوند.
-- نام نود از label پروژه Compose یا مسیر WorkingDirectory (زیر `/opt/...`) استخراج می‌شود؛ کلید نود به شکل `pasarguard:<name>` یا `rebecca:<name>` است.
-- سرویس systemd متناظر از روی labelهای Compose (مثل `pg-node-service.service` یا `finlad-service.service`) یا unitهای موجود انتخاب می‌شود.
-- پورت‌ها و مسیرها از فایل `.env` کنار پروژه و `/opt/<name>` خوانده می‌شوند: `SERVICE_PORT`، `API_PORT` (پورت gRPC نود، نه Xray Stats)، `XRAY_API_PORT` و `data_dir` (پیش‌فرض `/var/lib/<name>`).
+- Containers whose image contains `pasarguard/node` (PasarGuard node) or contains both `rebecca` and `node` (Rebecca Docker node) are detected.
+- The node name is derived from the Compose project label or the WorkingDirectory path (under `/opt/...`); the node key is `pasarguard:<name>` or `rebecca:<name>`.
+- The corresponding systemd service is chosen from Compose labels (such as `pg-node-service.service` or `finlad-service.service`) or existing units.
+- Ports and paths are read from the `.env` file next to the project and from `/opt/<name>`: `SERVICE_PORT`, `API_PORT` (the node gRPC port, not Xray Stats), `XRAY_API_PORT`, and `data_dir` (default `/var/lib/<name>`).
 
-### ۲) Rebecca باینری
+### 2) Rebecca Binary
 
-- دایرکتوری‌های زیر `/opt` که فایل `/opt/<name>/bin/rebecca-node` دارند یا فایل `.install-mode` آن‌ها حالت binary را نشان می‌دهد، با کلید `rebecca:<name>` شناسایی می‌شوند.
-- اگر unit با نام `<name>.service` روی سرور موجود باشد، برای کنترل سرویس استفاده می‌شود. در غیر این صورت `service_name` خالی می‌ماند و وضعیت نود به‌صورت `unknown` (نه running/stopped) نمایش داده می‌شود؛ در این حالت کنترل سرویس (روشن/توقف/ری‌استارت/لاگ) ممکن نیست تا unit سرویس ساخته شود.
-- پورت‌ها از `.env` همان دایرکتوری (`SERVICE_PORT`، `XRAY_API_PORT`) خوانده می‌شوند.
+- Directories under `/opt` that contain `/opt/<name>/bin/rebecca-node` or whose `.install-mode` file indicates binary mode are detected with the key `rebecca:<name>`.
+- If a unit named `<name>.service` exists on the server, it is used for service control. Otherwise `service_name` stays empty and the node status is shown as `unknown` (not running/stopped); in that case service control (start/stop/restart/logs) is not possible until the service unit is created.
 
-### رفتار discovery در پنل
+### Discovery behavior in the panel
 
-- اولین مشاهده هر نود، مبنای شمارنده‌ها (baseline) را تنظیم می‌کند.
-- اگر discovery موفق باشد و نودی دیگر در خروجی نباشد، آن نود `missing` («پیدا نشد») علامت می‌خورد.
-- اگر discovery ناموفق باشد (مثلاً docker در دسترس نباشد)، وضعیت قبلی نودها حفظ می‌شود.
-- نودهای داکری که docker daemon در دسترس نیست حذف نمی‌شوند تا پنل به‌اشتباه آن‌ها را missing اعلام نکند.
-
----
-
-## سنجش ترافیک و بازنشانی آن
-
-### ترافیک چطور محاسبه می‌شود؟
-
-1. **خواندن شمارنده تجمعی:** هر چند ثانیه یک‌بار (پیش‌فرض ۳ ثانیه، `sample_interval`) ایجنت برای هر نود در حال اجرا دستور `xray api statsquery --server=127.0.0.1:PORT -pattern "user>>>"` را اجرا می‌کند (داخل کانتینر با `docker exec` یا باینری Xray برای نودهای systemd) و فقط مقدار آیتم‌های `user>>>...>>>traffic>>>...` را با هم جمع می‌زند. این عدد مجموع ترافیک تجمعی همه کاربران نود از زمان اجرای Xray است.
-2. **تبدیل تجمعی به مصرف:** `TrafficTracker` اختلاف هر نمونه با نمونه قبلی (`delta = raw - previous`) را به `traffic_total` اضافه می‌کند. `traffic_total` هرگز کم نمی‌شود؛ اگر Xray ری‌استارت شود و شمارنده صفر شود (`delta < 0`) همان مقدار جدید به‌عنوان مصرف تازه اضافه می‌شود و اگر منبع عوض شود (مثلاً fallback شبکه) فقط اختلاف همان منبع حساب می‌شود. اولین نمونه فقط مبنای (baseline) است و مصرف صفر حساب می‌شود. چون شمارنده تجمعی خوانده می‌شود، فاصله بیشتر نمونه‌ها مجموع مصرف را کم یا زیاد نمی‌کند؛ فقط دقت «نرخ لحظه‌ای» و تأخیر واکنش به سقف را تغییر می‌دهد.
-3. **نرخ لحظه‌ای:** `rate = delta / dt` و با میانگین متحرک وزنی (EWMA با وزن ۰٫۵) هموار می‌شود تا نرخ نمایش‌داده‌شده نوسان شدید نداشته باشد.
-4. **fallback شبکه:** فقط اگر سرور تک‌نود در حال اجرا داشته باشد و Stats API خوانده نشود، مجموع `rx+tx` اینترفیس فیزیکی سرور به‌عنوان منبع جایگزین (`nic`) استفاده می‌شود؛ با چند نود این کار برای جلوگیری از دوباره‌شماری انجام نمی‌شود.
-5. **پایداری و ارسال:** ایجنت شمارنده و وضعیت auto-stop را در `/var/lib/nodeguard-agent/state.json` ذخیره می‌کند تا پس از ری‌استارت ایجنت/سرویس، مصرف از دست نرود. هر heartbeat (پیش‌فرض ۱۰ ثانیه) مقادیر `traffic_total`، `traffic_rate`، `traffic_ok` و وضعیت نودها را به پنل می‌فرستد و پنل آن‌ها را در SQLite و تاریخچه/نمودارها ذخیره می‌کند.
-6. **پورت Stats API** به این ترتیب پیدا می‌شود:
-   - **داکر (PasarGuard/Rebecca):** فقط پورت‌های LISTEN پروسه‌های `xray` داخل همان کانتینر (از روی cgroup در `/proc`) بررسی می‌شوند. برای PasarGuard، `API_PORT` (پورت gRPC) هرگز به‌عنوان پورت Stats probe نمی‌شود. برای Rebecca داکری، `XRAY_API_PORT` از `.env` (و `api_port`) نیز امتحان می‌شود.
-   - **باینری / میزبان:** پورت‌های LISTEN پروسه‌های `xray` مرتبط با نود و `XRAY_API_PORT` از `.env` بررسی می‌شوند.
-   - نتیجه پورت موفق کش می‌شود؛ اگر ناموفق باشد تا `PORT_SCAN_COOLDOWN` (۳۰ ثانیه) دوباره اسکن سنگین انجام نمی‌شود.
-7. اگر نودی اصلاً پروسه Xray نداشته باشد (مثلاً کانتینر PasarGuard بدون Xray فعال)، `traffic_ok=false` می‌شود، نرخ ۰ گزارش می‌شود و در پنل «داده ترافیک دریافت نشده» نمایش داده می‌شود؛ شمارنده‌های قبلی در پنل پاک نمی‌شوند.
-
-### کاهش بار روی سرورهای نود
-
-- **نمونه‌برداری ترافیک هر ۳ ثانیه** به‌جای هر ۱ ثانیه؛ در نسخه‌های قبلی حلقه نمونه‌برداری با `wait(min(remaining, 0.5))` عملاً هر ۰٫۵ ثانیه اجرا می‌شد (۲ بار در ثانیه برای هر نود). حالا فاصله واقعی `sample_interval` رعایت می‌شود، رویداد بیدارباش heartbeat باعث نمونه زودهنگام نمی‌شود و اگر یک نمونه طول بکشد تیک‌های عقب‌افتاده جبران نمی‌شوند؛ یعنی تعداد `docker exec xray api statsquery` از ۲ بار در ثانیه به حدود یک‌بار هر ۳ ثانیه (۶ برابر کمتر) رسیده است.
-- **heartbeat هر ۱۰ ثانیه** به‌جای ۵ ثانیه (کمتر شدن درخواست‌های HTTP و پردازش سمت پنل)؛ قابل تنظیم از ۲ تا ۶۰ ثانیه.
-- **`docker stats` هر ۲۰ ثانیه با کش** به‌جای هر heartbeat؛ بین دو نمونه، مقادیر CPU/RAM/PID کش‌شده گزارش می‌شود. نودهای باینری همچنان مستقیم از cgroupfs می‌خوانند.
-- **وضعیت سرویس/کانتینرها هر ۱۰ ثانیه** به‌جای ۴ ثانیه و **discovery هر ۱۲۰ ثانیه** به‌جای ۴۵ ثانیه (اسکن `/opt`، `docker ps` و `systemctl list-unit-files` کمتر اجرا می‌شود؛ دکمه «اسکن مجدد» همچنان فوری است).
-- **بررسی نسخه ایجنت/نودها هر ۳۰ دقیقه** و **`du -sb` دیسک هر ۱۵ دقیقه** به‌جای ۱۵ و ۵ دقیقه؛ اگر اندازه‌گیری دیسک خطا بخورد تا نوبت بعدی دوباره اجرا نمی‌شود.
-- سقف ترافیک هنوز در خود ایجنت و حتی با قطع ارتباط با پنل اعمال می‌شود؛ با نمونه‌برداری ۳ ثانیه‌ای، حداکثر تأخیر رسیدن به سقف چند ثانیه است.
-
-**سقف مطلق:** وقتی روی نودی سقف ترافیک تعیین می‌کنید، مقدار `limit_at_total = traffic_base + limit_bytes` محاسبه و به ایجنت اعلام می‌شود؛ یعنی سقف نسبت به مصرف فعلی (از زمان تنظیم) سنجیده می‌شود، نه از ابتدای تاریخ نود.
-
-**بازنشانی ترافیک (`reset_traffic`):** اختیار «بازنشانی مصرف» در پنل، شمارنده مصرف نود را صفر می‌کند و به ایجنت دستور می‌دهد مبنای جدید را طوری تنظیم کند که مصرف از صفر شروع شود (`base = total - used_before`)؛ در نتیجه سقف‌های نسبی بعدی هم نسبت به مصرف جدید سنجیده می‌شوند. این عمل روی ترافیک واقعی Xray یا دیتابیس PasarGuard/Rebecca اثری ندارد و فقط حسابداری NodeGuard را ریست می‌کند.
+- The first time a node is seen, it sets the counter baseline.
+- If discovery succeeds and a node is no longer in the output, that node is marked `missing`.
+- If discovery fails (e.g. Docker is unavailable), the previous node status is preserved.
+- Docker nodes are not removed when the Docker daemon is unreachable, so the panel does not incorrectly mark them as missing.
 
 ---
 
-## سقف ترافیک، انقضا و رفتار خودکار
+## Traffic Measurement and Reset
 
-برای هر نود از صفحه «نودها» → **محدودیت** (یا صفحه جزئیات نود) می‌توانید تعیین کنید:
+### How traffic is calculated
 
-- **سقف ترافیک:** بر حسب GB یا TB (تبدیل بر مبنای 1024). مقدار صفر یعنی بدون سقف.
-- **زمان انقضا:** تاریخ/ساعت دلخواه؛ خالی یعنی بدون محدودیت زمانی.
-- **اعمال محدودیت (enforce):** اگر فعال باشد، قوانین خودکار اعمال می‌شوند.
+1. **Reading the cumulative counter:** every few seconds (3 seconds by default, `sample_interval`), the agent runs `xray api statsquery --server=127.0.0.1:PORT -pattern "user>>>"` for each running node (via `docker exec` inside the container or the Xray binary for systemd nodes) and sums only the values of `user>>>...>>>traffic>>>...` items. This number is the cumulative traffic of all users on the node since Xray started.
+2. **Converting cumulative values to usage:** `TrafficTracker` adds the difference between each sample and the previous one (`delta = raw - previous`) to `traffic_total`. `traffic_total` never decreases; if Xray restarts and the counter resets to zero (`delta < 0`), the new value is added as fresh usage, and if the source changes (e.g. network fallback), only the difference of that same source is counted. The first sample is only a baseline and counts as zero usage. Because the counter is cumulative, longer sampling intervals do not change the total usage; they only affect the accuracy of the instantaneous rate and how quickly a cap is enforced.
+3. **Instantaneous rate:** `rate = delta / dt`, smoothed with an exponentially weighted moving average (EWMA with weight 0.5) so the displayed rate does not fluctuate wildly.
+4. **Network fallback:** only when the server has a single running node and the Stats API cannot be read, the physical interface's `rx+tx` total is used as a fallback source (`nic`); with multiple nodes this is not done to avoid double counting.
+5. **Persistence and reporting:** the agent stores counters and auto-stop state in `/var/lib/nodeguard-agent/state.json` so usage is not lost after an agent/service restart. Every heartbeat (10 seconds by default) sends `traffic_total`, `traffic_rate`, `traffic_ok`, and node statuses to the panel, which stores them in SQLite and in history/charts.
+6. **Stats API port discovery** works as follows:
+   - **Docker (PasarGuard/Rebecca):** only LISTEN ports of `xray` processes inside the same container (via cgroup in `/proc`) are checked. For PasarGuard, `API_PORT` (the gRPC port) is never probed as the stats port. For Docker Rebecca, `XRAY_API_PORT` from `.env` (and `api_port`) is also tried.
+   - **Binary / host:** LISTEN ports of `xray` processes associated with the node and `XRAY_API_PORT` from `.env` are checked.
+   - A working port is cached; if none works, the expensive scan is not repeated until `PORT_SCAN_COOLDOWN` (30 seconds) has passed.
+7. If a node has no Xray process at all (e.g. a PasarGuard container without an active Xray), `traffic_ok=false`, the rate is reported as 0, and the panel shows "Traffic data not received"; previous counters in the panel are not erased.
 
-قوانین در ایجنت و با ذخیره در `state.json` اجرا می‌شوند تا حتی در قطعی ارتباط با پنل هم برقرار بمانند:
+### Reducing load on node servers
 
-- **توقف خودکار:** اگر نود در حال اجرا باشد و مصرف به سقف برسد یا زمان انقضا برسد، ایجنت نود را متوقف می‌کند (`auto_stopped=true`) و دلیل آن (`traffic` یا `time`) ثبت می‌شود. اولویت سقف ترافیک است و سپس زمان.
-- **روشن‌شدن خودکار:** اگر نود به‌خاطر محدودیت متوقف شده باشد و محدودیت برطرف شود (افزایش سقف، حذف سقف، تمدید یا حذف انقضا، یا ریست ترافیک)، ایجنت به‌طور خودکار نود را دوباره روشن می‌کند.
-- **توقف دستی:** اگر خودتان نود را متوقف کنید (`manual_stop=true`)، با رفع محدودیت یا تغییر سیاست‌ها به‌طور خودکار روشن نمی‌شود؛ روشن کردن آن باید دستی باشد.
-- **جلوگیری از روشن شدن:** روشن کردن نودی که هنوز در محدودیت است (سقف پر یا منقضی) با خطای فارسی رد می‌شود.
-- توقف/روشن کردن روی وضعیت تکراری بی‌خطر است (مثلاً `start` روی نود در حال اجرا فقط پیام «نود از قبل در حال اجرا بود.» برمی‌گرداند و سرویس را لمس نمی‌کند).
+- **Traffic sampling every 3 seconds** instead of every 1 second; in earlier versions the sampling loop used `wait(min(remaining, 0.5))` and effectively ran every 0.5 seconds (twice per second per node). Now the real `sample_interval` spacing is respected, heartbeat wake-ups do not cause early samples, and missed ticks are not replayed; meaning `docker exec xray api statsquery` calls dropped from twice per second to about once every 3 seconds (6x fewer).
+- **Heartbeat every 10 seconds** instead of 5 (fewer HTTP requests and less panel-side processing); configurable from 2 to 60 seconds.
+- **`docker stats` every 20 seconds with caching** instead of every heartbeat; between samples, the cached CPU/RAM/PID values are reported. Binary nodes still read directly from cgroupfs.
+- **Service/container status every 10 seconds** instead of 4, and **discovery every 120 seconds** instead of 45 (fewer scans of `/opt`, `docker ps`, and `systemctl list-unit-files`; the "Rescan" button is still immediate).
+- **Agent/node version checks every 30 minutes** and **disk `du -sb` every 15 minutes** instead of 15 and 5 minutes; if disk measurement fails, it is not retried until the next slot.
+- Traffic caps are still enforced by the agent itself, even when the panel is unreachable; with 3-second sampling, a cap is reached within a few seconds.
 
----
+**Absolute cap:** when you set a traffic cap on a node, `limit_at_total = traffic_base + limit_bytes` is calculated and sent to the agent; i.e. the cap is measured relative to current usage (from the time it was configured), not from the beginning of the node's history.
 
-## کنترل‌ها و قابلیت‌های پنل
-
-صفحات پنل: **داشبورد، سرورها، نودها، فعالیت، تنظیمات** و صفحه جزئیات سرور/نود.
-
-- **داشبورد:** نمای کلی تعداد سرورها/نودها، ترافیک مصرفی و نرخ لحظه‌ای، موارد نیازمند توجه، و کارت‌های خلاصه سرورها و نودها.
-- **سرورها:** ساخت/ویرایش/حذف سرور، مشاهده آنلاین/آفلاین بودن، منابع CPU/RAM/Swap/دیسک، نرخ شبکه، آپ‌تایم و تاریخچه نمودارها.
-- **جزئیات سرور:**
-  - **اسکن مجدد نودها** (`discover`)
-  - **ترمینال شل** (`cmd.exec`): اجرای دستور دلخواه با کاربر root و خروجی (محدودیت طول دستور ۴۰۰۰ کاراکتر، timeout تا ۶۰ ثانیه)
-  - **به‌روزرسانی ایجنت** (`agent.update`): دریافت نسخه جدید از پنل، اعتبارسنجی، جایگزینی و ری‌استارت سرویس با حفظ state
-  - **توکن نصب جدید** (یک‌بارمصرف، با گزینه insecure)
-  - **ویرایش** نام/یادداشت و **حذف** سرور (نودها و تاریخچه مرتبط نیز حذف می‌شوند)
-  - مشاهده نودها و تاریخچه منابع (بازه‌های ۱۵ دقیقه، ۱ ساعت، ۶ ساعت، ۲۴ ساعت)
-- **نودها:** فهرست همه نودها با فیلتر سرور/نوع/وضعیت؛ نمایش وضعیت، مصرف و نرخ ترافیک، منابع (CPU، RAM، تعداد PID)، انقضا و عملیات:
-  - **روشن / توقف / ری‌استارت** (`node.start` / `node.stop` / `node.restart`)
-  - **لاگ** (`node.logs`): لاگ کانتینر با `docker logs` برای نود داکری، یا `journalctl -u <service>` برای نود systemd (تعداد خطوط ۲۰ تا ۱۰۰۰، پیش‌فرض ۱۲۰)
-  - **محدودیت** (سقف ترافیک، انقضا، enforce، بازنشانی مصرف، نام نمایشی)
-- **فعالیت:** تاریخچه رویدادها (ورود/خروج، تغییر رمز، ساخت/ویرایش/حذف سرور، ثبت ایجنت، به‌روزرسانی ایجنت، دستورها، تغییر تنظیمات نود و...).
-- **تنظیمات:** آدرس عمومی پنل، مدت نگهداری تاریخچه، بازه heartbeat، تغییر رمز عبور و نکات امنیتی/پشتیبان‌گیری.
-- **زبان رابط کاربری:** دکمه تغییر زبان (فارسی/English) در صفحه ورود، صفحه راه‌اندازی اولیه و نوار بالای پنل. با انتخاب English جهت صفحه به `ltr` و فونت به فونت سیستمی تغییر می‌کند و همه متن‌ها، پیام‌ها، خطاهای API و خروجی‌های ثابت ایجنت/پنل انگلیسی نمایش داده می‌شوند؛ خروجی واقعی دستورهای شل دست‌نخورده می‌ماند. انتخاب زبان در `localStorage` (کلید `nodeguard.lang`) ذخیره می‌شود و پیش‌فرض فارسی است.
+**Reset traffic (`reset_traffic`):** the "Reset usage" action in the panel zeroes the node's usage counter and tells the agent to adjust its baseline so usage restarts from zero (`base = total - used_before`); future relative caps are therefore also measured against the new usage. This does not affect real Xray traffic or the PasarGuard/Rebecca database; it only resets NodeGuard's accounting.
 
 ---
 
-## تنظیمات
+## Traffic Limits, Expiry, and Automatic Behavior
 
-از صفحه **تنظیمات** پنل:
+For each node, from the "Nodes" page → **Limits** (or the node details page), you can configure:
 
-| تنظیم | توضیح | محدوده/پیش‌فرض |
+- **Traffic cap:** in GB or TB (1024-based). Zero means no cap.
+- **Expiry time:** any date/time; empty means no time limit.
+- **Enforce:** when enabled, the automatic rules are applied.
+
+The rules run in the agent and are stored in `state.json`, so they remain in effect even if the panel connection is lost:
+
+- **Automatic stop:** if a node is running and usage reaches the cap or the expiry time passes, the agent stops the node (`auto_stopped=true`) and records the reason (`traffic` or `time`). Traffic cap takes priority over time.
+- **Automatic start:** if a node was stopped because of a limit and the limit is cleared (cap raised or removed, expiry extended or removed, or traffic reset), the agent automatically starts the node again.
+- **Manual stop:** if you stop a node yourself (`manual_stop=true`), it will not be started automatically when limits are cleared or policies change; starting it must be done manually.
+- **Preventing start:** starting a node that is still over a limit (cap reached or expired) is rejected with an error.
+- Starting/stopping when already in the requested state is safe (e.g. `start` on a running node only returns "Node was already running." and does not touch the service).
+
+---
+
+## Panel Controls and Features
+
+Panel pages: **Dashboard, Servers, Nodes, Activity, Settings**, and server/node detail pages.
+
+- **Dashboard:** overview of server/node counts, used traffic and instantaneous rate, items needing attention, and summary cards for servers and nodes.
+- **Servers:** create/edit/delete servers; view online/offline status, CPU/RAM/Swap/Disk resources, network rate, uptime, and chart history.
+- **Server details:**
+  - **Rescan nodes** (`discover`)
+  - **Shell terminal** (`cmd.exec`): run arbitrary commands as root and view output (command length limit 4000 characters, timeout up to 60 seconds)
+  - **Update agent** (`agent.update`): fetch the new version from the panel, validate it, replace it, and restart the service while keeping state
+  - **New install token** (one-time, with an insecure option)
+  - **Edit** name/note and **delete** the server (related nodes and history are deleted as well)
+  - View nodes and resource history (15 minutes, 1 hour, 6 hours, 24 hours)
+- **Nodes:** list of all nodes with server/type/status filters; shows status, usage and traffic rate, resources (CPU, RAM, PID count), expiry, and actions:
+  - **Start / Stop / Restart** (`node.start` / `node.stop` / `node.restart`)
+  - **Logs** (`node.logs`): container logs via `docker logs` for Docker nodes, or `journalctl -u <service>` for systemd nodes (line count 20 to 1000, default 120)
+  - **Limits** (traffic cap, expiry, enforce, reset usage, display name)
+- **Activity:** event history (login/logout, password change, server create/edit/delete, agent enrollment, agent update, commands, node settings changes, etc.).
+- **Settings:** panel public URL, history retention, heartbeat interval, change password, and security/backup notes.
+- **UI language:** a language switcher (Persian/English) on the login page, the initial setup page, and the top bar. Selecting English switches the layout to `ltr` and the font to the system font, and translates all labels, messages, API errors, and fixed agent/panel outputs into English; actual shell command output remains untouched. The language choice is stored in `localStorage` (key `nodeguard.lang`) and defaults to Persian.
+
+---
+
+## Settings
+
+From the panel's **Settings** page:
+
+| Setting | Description | Range/Default |
 |---|---|---|
-| آدرس عمومی پنل (`public_url`) | مبنای ساخت دستور نصب ایجنت. اگر خالی باشد آدرس فعلی مرورگر استفاده می‌شود. پشت دامنه/HTTPS مقدار کامل مثل `https://panel.example.com/ng-SECRET` را وارد کنید؛ اگر مسیر مخفی نداشته باشد، پنل آن را خودکار اضافه می‌کند. | خالی |
-| مدت نگهداری تاریخچه (`retention_days`) | تعداد روز نگهداری نمونه‌های منابع سرور و ترافیک نودها. | ۱ تا ۹۰ (پیش‌فرض ۷) |
-| بازه ارسال ایجنت (`push_interval`) | فاصله پیش‌فرض heartbeat؛ از اتصال بعدی ایجنت‌ها اعمال می‌شود. | ۲ تا ۶۰ ثانیه (پیش‌فرض ۱۰) |
-| بازه نمونه‌برداری ترافیک (`sample_interval`) | هر چند ثانیه یک‌بار شمارنده ترافیک Xray نودها خوانده شود؛ از اتصال بعدی ایجنت‌ها اعمال می‌شود و چون شمارنده‌ها تجمعی‌اند مجموع ترافیک دقیق می‌ماند. | ۱ تا ۱۰ ثانیه (پیش‌فرض ۳) |
+| Panel public URL (`public_url`) | Base URL used to build the agent install command. If empty, the current browser URL is used. Behind a domain/HTTPS, enter the full value such as `https://panel.example.com/ng-SECRET`; if it lacks the secret path, the panel appends it automatically. | Empty |
+| History retention (`retention_days`) | Number of days to keep server resource samples and node traffic samples. | 1 to 90 (default 7) |
+| Agent push interval (`push_interval`) | Default heartbeat interval; applied from the agents' next connection. | 2 to 60 seconds (default 10) |
+| Traffic sampling interval (`sample_interval`) | How often node Xray traffic counters are read; applied from the agents' next connection, and since counters are cumulative the total remains accurate. | 1 to 10 seconds (default 3) |
 
-تغییر رمز عبور از همان صفحه (حداقل ۸ کاراکتر) یا با اجرای مجدد `install-panel.sh --reset-password` انجام می‌شود.
+Change the password on the same page (at least 8 characters) or by re-running `install-panel.sh --reset-password`.
 
 ---
 
-## HTTPS و پروکسی معکوس
+## HTTPS and Reverse Proxy
 
-مثال با **Caddy** (ساده‌ترین حالت، گواهی خودکار Let's Encrypt). حالت دامنه در `install.sh --domain` همین بلوک را خودکار می‌نویسد و فقط مسیر مخفی را پروکسی می‌کند:
+Example with **Caddy** (simplest option, automatic Let's Encrypt certificate). Domain mode in `install.sh --domain` writes this block automatically and proxies only the secret path:
 
 ```caddyfile
 panel.example.com {
@@ -398,17 +397,17 @@ panel.example.com {
 }
 ```
 
-(اگر پنل روی ریشه است، فقط `reverse_proxy 127.0.0.1:8080` کافی است.)
+(If the panel is installed at the root, `reverse_proxy 127.0.0.1:8080` alone is enough.)
 
-سپس پنل را فقط روی loopback اجرا کنید:
+Then run the panel on loopback only:
 
 ```bash
 sudo bash install-panel.sh --host 127.0.0.1 --port 8080 --base-path /ng-SECRET --public-url https://panel.example.com/ng-SECRET
 ```
 
-یا در `/etc/nodeguard/panel.env` مقدار `NODEGUARD_HOST=127.0.0.1` را بگذارید و `systemctl restart nodeguard-panel`.
+Or set `NODEGUARD_HOST=127.0.0.1` in `/etc/nodeguard/panel.env` and run `systemctl restart nodeguard-panel`.
 
-مثال با **Nginx**:
+Example with **Nginx**:
 
 ```nginx
 server {
@@ -429,50 +428,50 @@ server {
 }
 ```
 
-نکات:
+Notes:
 
-- uvicorn با `--proxy-headers --forwarded-allow-ips=*` اجرا می‌شود و کوکی نشست در HTTPS به‌صورت `Secure` ارسال می‌شود.
-- پس از تغییر به HTTPS، آدرس عمومی را در تنظیمات هم به `https://.../ng-SECRET` تغییر دهید تا دستورهای نصب بعدی درست ساخته شوند.
-- اگر از `install.sh --domain` استفاده کرده‌اید، `public_url` از ابتدا با مسیر مخفی ذخیره می‌شود.
-- اگر گواهی معتبر است، در ساخت سرور گزینه self-signed را فعال نکنید تا از `-k` و `--insecure` استفاده نشود.
-- پورت 8080 را در فایروال عمومی باز نکنید؛ فقط 80/443 برای پروکسی کافی است.
+- uvicorn runs with `--proxy-headers --forwarded-allow-ips=*`, and the session cookie is sent as `Secure` over HTTPS.
+- After switching to HTTPS, also update the public URL in settings to `https://.../ng-SECRET` so future install commands are generated correctly.
+- If you used `install.sh --domain`, `public_url` already includes the secret path from the start.
+- If the certificate is valid, do not enable the self-signed option when creating a server, so `-k` and `--insecure` are not used.
+- Do not open port 8080 in the public firewall; only ports 80/443 are needed for the proxy.
 
 ---
 
-## به‌روزرسانی
+## Updating
 
-**پنل:** فایل‌های جدید پروژه را روی سرور کپی کنید و اسکریپت را دوباره اجرا کنید:
+**Panel:** copy the new project files to the server and re-run the script:
 
 ```bash
 sudo bash install.sh --port 8080 --http --non-interactive
 ```
 
-یا مستقیم:
+Or directly:
 
 ```bash
 sudo bash install-panel.sh --port 8080 --public-url http://SERVER_IP:8080/ng-SECRET
 ```
 
-اجرای مجدد، کد را در `/opt/nodeguard` به‌روزرسانی می‌کند، دیتابیس، رمز و مسیر مخفی موجود را حفظ می‌کند و سرویس را ری‌استارت می‌کند. اگر `--base-path`/`--panel-path` را ندهید، مقدار `NODEGUARD_BASE_PATH` از `/etc/nodeguard/panel.env` خوانده و حفظ می‌شود. اگر `--public-url` را ندهید، مقدار ذخیره‌شده در تنظیمات دست‌نخورده می‌ماند. اگر ادمین از قبل وجود داشته باشد، حتی با `--setup-token` توکن جدیدی صادر نمی‌شود و فایل توکن قدیمی حذف می‌گردد.
+Re-running updates the code in `/opt/nodeguard`, preserves the existing database, password, and secret path, and restarts the service. If you omit `--base-path`/`--panel-path`, `NODEGUARD_BASE_PATH` is read from `/etc/nodeguard/panel.env` and kept. If you omit `--public-url`, the value stored in settings is left unchanged. If an admin already exists, no new token is issued even with `--setup-token`, and the old token file is removed.
 
-> اگر مسیر مخفی را تغییر می‌دهید، ابتدا (یا بلافاصله پس از آن) `panel_url` را در `/etc/nodeguard-agent/config.json` همه ایجنت‌ها به مسیر جدید به‌روز کنید و `systemctl restart nodeguard-agent` بزنید؛ چون آدرس قدیمی ۴۰۴ می‌شود.
+> If you change the secret path, first (or immediately afterwards) update `panel_url` in `/etc/nodeguard-agent/config.json` on all agents to the new path and run `systemctl restart nodeguard-agent`, because the old URL returns 404.
 
-**ایجنت:** نسخه جدید ایجنت در کنار پنل در `agent/agent.py` قرار دارد و پنل آن را در `/agent.py` سرو می‌کند. در صفحه جزئیات سرور روی **به‌روزرسانی ایجنت** بزنید؛ ایجنت نسخه جدید را دانلود، نسخه فعلی را در `agent.py.bak` نگه می‌دارد، جایگزین می‌کند و سرویس را ری‌استارت می‌کند (state و ترافیک حفظ می‌شود). اگر نسخه‌ها یکی باشد، پیام «ایجنت در آخرین نسخه است» نمایش داده می‌شود.
+**Agent:** the new agent version lives next to the panel in `agent/agent.py` and is served by the panel at `/agent.py`. On the server details page, click **Update agent**; the agent downloads the new version, keeps the current one as `agent.py.bak`, replaces it, and restarts the service (state and traffic are preserved). If the versions are already the same, the message "Agent is already up to date" is shown.
 
-> پس از هر تغییر در `agent/agent.py`، مقدار `AGENT_VERSION` را افزایش دهید تا به‌روزرسانی از طریق پنل قابل تشخیص باشد.
+> After any change to `agent/agent.py`, increase `AGENT_VERSION` so the update can be detected through the panel.
 
 ---
 
-## پشتیبان‌گیری و بازیابی
+## Backup and Restore
 
-دیتابیس SQLite در حالت WAL است: `/var/lib/nodeguard/nodeguard.db` (به همراه `-wal` و `-shm`). برای پشتیبان‌گیری امن، از آنلاین‌بکاپ SQLite استفاده کنید:
+The SQLite database runs in WAL mode: `/var/lib/nodeguard/nodeguard.db` (together with `-wal` and `-shm`). Use SQLite's online backup API for a safe backup:
 
 ```bash
 sudo install -d -m 700 /var/backups/nodeguard
 sudo sqlite3 /var/lib/nodeguard/nodeguard.db ".backup '/var/backups/nodeguard/nodeguard-$(date +%F).db'"
 ```
 
-یا بدون نصب `sqlite3` (فقط پایتون):
+Or without installing `sqlite3` (Python only):
 
 ```bash
 sudo python3 - <<'PY'
@@ -485,7 +484,7 @@ dst.close(); src.close()
 PY
 ```
 
-بازیابی:
+Restore:
 
 ```bash
 sudo systemctl stop nodeguard-panel
@@ -495,39 +494,39 @@ sudo chown nodeguard:nodeguard /var/lib/nodeguard/nodeguard.db
 sudo systemctl start nodeguard-panel
 ```
 
-- پشتیبان دیتابیس شامل هش رمز، هش توکن ایجنت‌ها و تاریخچه است؛ آن را محرمانه نگه دارید.
-- پیکربندی پنل در `/etc/nodeguard/panel.env` و فایل‌های ایجنت در `/etc/nodeguard-agent/` و `/var/lib/nodeguard-agent/state.json` (حالت auto-stop/manual-stop و مبنای ترافیک) را هم می‌توانید در پشتیبان قرار دهید.
-- نگهداری خودکار: حلقه maintenance پنل هر ۵ دقیقه رکوردهای قدیمی‌تر از `retention_days` را پاک می‌کند.
+- The database backup contains the password hash, agent token hashes, and history; keep it confidential.
+- You can also include the panel configuration in `/etc/nodeguard/panel.env` and the agent files in `/etc/nodeguard-agent/` and `/var/lib/nodeguard-agent/state.json` (auto-stop/manual-stop state and traffic baseline) in your backups.
+- Automatic retention: the panel's maintenance loop runs every 5 minutes and deletes records older than `retention_days`.
 
 ---
 
-## عیب‌یابی
+## Troubleshooting
 
-| مشکل | بررسی و راه‌حل |
+| Problem | Check and solution |
 |---|---|
-| پنل بالا نمی‌آید | `systemctl status nodeguard-panel` و `journalctl -u nodeguard-panel -n 80 --no-pager`؛ درست بودن پورت و آزاد بودن آن را با `ss -tlnp` بررسی کنید. اگر `invalid NODEGUARD_BASE_PATH` دیدید، مقدار `NODEGUARD_BASE_PATH` در `/etc/nodeguard/panel.env` را درست کنید. |
-| پنل از بیرون در دسترس نیست یا همه‌جا ۴۰۴ می‌گیرم | آدرس باید شامل مسیر مخفی باشد (`http://SERVER_IP:8080/PANEL_PATH/`)؛ ریشه `/` عمداً ۴۰۴ می‌دهد. مقدار `NODEGUARD_BASE_PATH` را در `/etc/nodeguard/panel.env` ببینید. فایروال (UFW/iptables/فایروال ابری) باید پورت 8080 را باز کند یا دامنه/پروکسی HTTPS درست تنظیم شده باشد. بررسی: `curl -sS -o /dev/null -w '%{http_code}\n' http://SERVER_IP:8080/PANEL_PATH/` باید `200` بدهد. |
-| پنل بعد از تغییر مسیر مخفی آفلاین شد / ایجنت‌ها ۴۰۴ می‌گیرند | `panel_url` در `/etc/nodeguard-agent/config.json` روی ایجنت‌ها هنوز مسیر قدیمی را دارد؛ آن را به `http://IP:PORT/NEW_PATH` یا `https://DOMAIN/NEW_PATH` تغییر دهید و `systemctl restart nodeguard-agent` بزنید. |
-| نصب با `install.sh` می‌گوید ترمینال تعاملی نیست | اسکریپت را در ترمینال واقعی اجرا کنید یا گزینه‌ها را بدهید؛ مثلاً `sudo bash install.sh --port 8080 --http --panel-path /my-secret --non-interactive`. |
-| نصب حالت دامنه می‌گوید پورت 443 اشغال است | سرویس اشغال‌کننده (مثلاً Xray) را نبندید مگر بخواهید؛ از حالت `--http` با پورت و مسیر مخفی استفاده کنید یا پورت را آزاد کنید. |
-| توکن راه‌اندازی منقضی/گم شد | `sudo nodeguard-setup-token` (یا `sudo nodeguard-setup-token --ttl 600`) توکن تازه می‌سازد و در `/root/nodeguard-setup-token.txt` می‌نویسد. |
-| اجرای `curl .../install.sh` خطا می‌دهد | آدرس باید شامل مسیر مخفی پنل باشد (`.../PANEL_PATH/install.sh` و `--panel .../PANEL_PATH`) و از سمت سرور نود قابل دسترس باشد؛ برای گواهی self-signed گزینه insecure (در UI) یا `-k` و `--insecure` را فعال کنید. |
-| توکن نصب خطای انقضا/مصرف می‌دهد | توکن یک‌بارمصرف است؛ از صفحه سرور «توکن نصب جدید» بسازید و دستور جدید را اجرا کنید. |
-| ایجنت نصب شد اما سرور آفلاین است | `systemctl status nodeguard-agent`، `journalctl -u nodeguard-agent -n 80 --no-pager`، محتوای `/etc/nodeguard-agent/config.json` (بدون چاپ توکن) و دسترسی خروجی سرور به آدرس پنل. |
-| نود PasarGuard دیده نمی‌شود | روی سرور نود `docker ps -a` و `systemctl list-units` را بررسی کنید؛ ایجنت با root اجرا می‌شود تا به docker socket دسترسی داشته باشد. سپس در پنل «اسکن مجدد» بزنید و لاگ ایجنت را ببینید. |
-| «داده ترافیک دریافت نشده» | یعنی ایجنت Xray Stats API را پیدا نکرده یا داخل کانتینر پروسه Xray در حال اجرا نیست. با `docker top <container>` و `ss -tlnp` پورت‌های xray را بررسی کنید. برای کانتینرهایی مثل PasarGuard که فقط gRPC دارند و Xray جدا اجرا نمی‌کنند، این حالت طبیعی است. |
-| نود Rebecca با وضعیت `unknown` | باینری `/opt/<name>/bin/rebecca-node` وجود دارد ولی سرویس systemd با نام `<name>.service` نصب/فعال نیست؛ برای کنترل، ابتدا unit سرویس را روی سرور ایجاد و فعال کنید. |
-| لاگ یا کنترل نود خطا می‌دهد | نود باید `present` باشد؛ برای داکری نام کانتینر و برای باینری `service_name` لازم است. پیام خطای دستور در پنل (بخش جزئیات/فعالیت) و لاگ ایجنت را ببینید. |
-| به‌روزرسانی ایجنت انجام نمی‌شود | پنل باید `PANEL_PATH/agent.py` را سرو کند (بررسی با `curl -fsS http://PANEL/PANEL_PATH/agent.py | grep -m1 AGENT_VERSION`). اگر نسخه یکی باشد پیام «در آخرین نسخه است» می‌آید. |
-| health check نصب‌کننده شکست می‌خورد | `journalctl -u nodeguard-panel -n 40` را بررسی کنید؛ اسکریپت آدرس bind واقعی (`--host`) را روی `http://HOST:PORT/BASE_PATH/` probe می‌کند. |
+| Panel does not start | Check `systemctl status nodeguard-panel` and `journalctl -u nodeguard-panel -n 80 --no-pager`; verify the port is correct and free with `ss -tlnp`. If you see `invalid NODEGUARD_BASE_PATH`, fix `NODEGUARD_BASE_PATH` in `/etc/nodeguard/panel.env`. |
+| Panel is unreachable from outside or everything returns 404 | The URL must include the secret path (`http://SERVER_IP:8080/PANEL_PATH/`); the root `/` intentionally returns 404. Check `NODEGUARD_BASE_PATH` in `/etc/nodeguard/panel.env`. The firewall (UFW/iptables/cloud firewall) must allow port 8080, or the domain/HTTPS proxy must be configured correctly. Check with `curl -sS -o /dev/null -w '%{http_code}\n' http://SERVER_IP:8080/PANEL_PATH/`, which should return `200`. |
+| Panel went offline after changing the secret path / agents get 404 | `panel_url` in `/etc/nodeguard-agent/config.json` on agents still points to the old path; change it to `http://IP:PORT/NEW_PATH` or `https://DOMAIN/NEW_PATH` and run `systemctl restart nodeguard-agent`. |
+| `install.sh` says there is no interactive terminal | Run the script in a real terminal, or pass the options directly, e.g. `sudo bash install.sh --port 8080 --http --panel-path /my-secret --non-interactive`. |
+| Domain mode says port 443 is in use | Do not stop the occupying service (e.g. Xray) unless you intend to; use `--http` with a port and secret path, or free the port. |
+| Setup token expired/lost | `sudo nodeguard-setup-token` (or `sudo nodeguard-setup-token --ttl 600`) creates a new token and writes it to `/root/nodeguard-setup-token.txt`. |
+| `curl .../install.sh` fails | The URL must include the panel's secret path (`.../PANEL_PATH/install.sh` and `--panel .../PANEL_PATH`) and be reachable from the node server; for a self-signed certificate enable the insecure option (in the UI) or `-k` and `--insecure`. |
+| Enroll token reports expired/used | The token is single-use; create a new one with "New install token" on the server page and run the new command. |
+| Agent installed but server is offline | Check `systemctl status nodeguard-agent`, `journalctl -u nodeguard-agent -n 80 --no-pager`, the contents of `/etc/nodeguard-agent/config.json` (without printing the token), and the server's outbound access to the panel URL. |
+| PasarGuard node is not detected | On the node server, check `docker ps -a` and `systemctl list-units`; the agent runs as root to access the Docker socket. Then click "Rescan" in the panel and check the agent log. |
+| "Traffic data not received" | The agent has not found the Xray Stats API, or the Xray process is not running inside the container. Check Xray ports with `docker top <container>` and `ss -tlnp`. For containers like PasarGuard that only expose gRPC and do not run Xray separately, this is expected. |
+| Rebecca node shows `unknown` | The `/opt/<name>/bin/rebecca-node` binary exists, but the systemd service `<name>.service` is not installed/enabled; create and enable the service unit on the server before controlling it. |
+| Node logs or control fail | The node must be `present`; Docker nodes need a container name and binary nodes need `service_name`. Check the command error in the panel (details/activity) and the agent log. |
+| Agent update does not happen | The panel must serve `PANEL_PATH/agent.py` (check with `curl -fsS http://PANEL/PANEL_PATH/agent.py | grep -m1 AGENT_VERSION`). If the versions are the same, the message "Agent is already up to date" is shown. |
+| Installer health check fails | Check `journalctl -u nodeguard-panel -n 40`; the script probes the actual bind address (`--host`) at `http://HOST:PORT/BASE_PATH/`. |
 
-> **مهم:** هرگز برای تست، سرویس‌های واقعی نودها (مثل `pg-node-service`، `finlad-service`، `x-ui`، `pg-node-bot`، `monitor-bot`) را بدون هماهنگی متوقف/ری‌استارت نکنید. `node.start` روی نود در حال اجرا فقط no-op است و بی‌خطر.
+> **Important:** never stop/restart real node services (such as `pg-node-service`, `finlad-service`, `x-ui`, `pg-node-bot`, `monitor-bot`) for testing without coordination. `node.start` on an already running node is only a safe no-op.
 
 ---
 
-## حذف و آزادسازی
+## Removal and Cleanup
 
-**حذف ایجنت از یک سرور نود:**
+**Remove the agent from a node server:**
 
 ```bash
 sudo systemctl disable --now nodeguard-agent.service
@@ -536,9 +535,9 @@ sudo systemctl daemon-reload
 sudo rm -rf /opt/nodeguard-agent /etc/nodeguard-agent /var/lib/nodeguard-agent
 ```
 
-سپس سرور را از پنل حذف کنید. این کار به PasarGuard/Rebecca یا کانتینرها و سرویس‌های آن‌ها دست نمی‌زند.
+Then delete the server from the panel. This does not touch PasarGuard/Rebecca, their containers, or their services.
 
-**حذف پنل:**
+**Remove the panel:**
 
 ```bash
 sudo systemctl disable --now nodeguard-panel.service
@@ -548,25 +547,25 @@ sudo rm -rf /opt/nodeguard /var/lib/nodeguard /etc/nodeguard /root/nodeguard-adm
 sudo userdel nodeguard 2>/dev/null || true
 ```
 
-> قبل از حذف، در صورت نیاز پشتیبان بگیرید. حذف `/var/lib/nodeguard` همه سرورها، نودها، تاریخچه و سیاست‌ها را از بین می‌برد.
+> Back up first if needed. Deleting `/var/lib/nodeguard` removes all servers, nodes, history, and policies.
 
 ---
 
-## اجرای تست‌ها
+## Running the Tests
 
-روی سیستم با Python 3.10+ (لوکال یا سرور):
+On a system with Python 3.10+ (locally or on a server):
 
 ```bash
 python -m pip install -r panel/requirements.txt pytest httpx
 python -m pytest agent/tests panel/tests -q
 ```
 
-- تست‌های ایجنت: `agent/tests/test_agent.py` (۱۰۱ تست)
-- تست‌های پنل: `panel/tests/test_panel.py` (۳۹ تست؛ شامل تست‌های توکن راه‌اندازی و مسیر مخفی، ورود فقط با رمز عبور در لاگین/راه‌اندازی اولیه، تنظیم بازه‌های ایجنت، صفحه ورود بدون متن پایین با زیرعنوان «پنل مدیریت نودها»، و دوزبانگی/کاتالوگ انگلیسی، سوییچ زبان، جمع/مفرد انگلیسی و عنوان‌های تأیید توقف/ری‌استارت/توکن نصب جدید)
+- Agent tests: `agent/tests/test_agent.py` (101 tests)
+- Panel tests: `panel/tests/test_panel.py` (39 tests; covering setup token and secret path, password-only login/setup, agent interval settings, login page without footer text and with the "Node management panel" subtitle, bilingual/English catalog, language switch, English pluralization/wording, and stop/restart/new-install-token confirmation titles)
 
-در مجموع **۱۴۰ تست**. تست‌های ایجنت از یک fixture خودکار استفاده می‌کنند تا unitهای واقعی `/etc/systemd/system` میزبان و `detect_local_ip` روی نتیجه تأثیر نگذارند. تست‌های پنل از `TestClient` و دیتابیس موقت استفاده می‌کنند و به سرویس واقعی کاری ندارند.
+**140 tests** in total. Agent tests use an automatic fixture so real `/etc/systemd/system` units on the host and `detect_local_ip` do not affect results. Panel tests use `TestClient` and a temporary database and do not touch any real service.
 
-نمونه روی سرور با virtualenv اختصاصی:
+Example on a server with a dedicated virtualenv:
 
 ```bash
 python3 -m venv ~/ng-venv
@@ -576,44 +575,44 @@ PYTHONUTF8=1 ~/ng-venv/bin/python -m pytest agent/tests panel/tests -q
 
 ---
 
-## ساختار پروژه
+## Project Structure
 
 ```
 nodeguard/
-├── install.sh                  # نصب‌کننده تعاملی (از GitHub یا محلی): پورت، مسیر مخفی، HTTP یا دامنه+SSL، توکن راه‌اندازی
-├── install-panel.sh            # نصب‌کننده مستقیم پنل (systemd + venv + SQLite + --base-path/--setup-token)
+├── install.sh                  # interactive installer (GitHub or local): port, secret path, HTTP or domain+SSL, setup token
+├── install-panel.sh            # direct panel installer (systemd + venv + SQLite + --base-path/--setup-token)
 ├── README.md
 ├── .gitignore
 ├── agent/
-│   ├── agent.py                # ایجنت (فقط stdlib، سازگار Python 3.8+)
-│   ├── install-agent.sh        # نصب‌کننده ایجنت (سرو توسط پنل در PANEL_PATH/install.sh)
+│   ├── agent.py                # agent (stdlib only, Python 3.8+ compatible)
+│   ├── install-agent.sh        # agent installer (served by the panel at PANEL_PATH/install.sh)
 │   └── tests/test_agent.py
 └── panel/
     ├── requirements.txt        # fastapi==0.115.6, uvicorn==0.34.0
     ├── app/
-    │   ├── main.py             # FastAPI app، CSP، SPA، favicon و اعمال مسیر مخفی
-    │   ├── basepath.py         # نرمال‌سازی NODEGUARD_BASE_PATH و BasePathMiddleware (۴۰۴/۳۰۷)
-    │   ├── admin_api.py        # API ادمین /api/* و /api/setup
-    │   ├── agent_api.py        # register / heartbeat / command_result و PANEL_PATH/install.sh و agent.py
-    │   ├── store.py            # منطق دامنه، سیاست‌ها، شمارش‌ها، تاریخچه و توکن راه‌اندازی
-    │   ├── db.py               # SQLite WAL و اسکیما
-    │   ├── security.py         # scrypt، توکن/هش، محدودیت تلاش ورود
-    │   ├── schemas.py          # مدل‌های ورودی
-    │   ├── bootstrap.py        # ساخت دیتابیس، کاربر ادمین یا توکن راه‌اندازی (CLI)
+    │   ├── main.py             # FastAPI app, CSP, SPA, favicon, secret path enforcement
+    │   ├── basepath.py         # NODEGUARD_BASE_PATH normalization and BasePathMiddleware (404/307)
+    │   ├── admin_api.py        # admin API /api/* and /api/setup
+    │   ├── agent_api.py        # register / heartbeat / command_result and PANEL_PATH/install.sh and agent.py
+    │   ├── store.py            # domain logic, policies, counters, history, setup token
+    │   ├── db.py               # SQLite WAL and schema
+    │   ├── security.py         # scrypt, token hashing, login rate limiting
+    │   ├── schemas.py          # input models
+    │   ├── bootstrap.py        # database init, admin user or setup token (CLI)
     │   └── version.py          # PANEL_VERSION / AGENT_VERSION
-    ├── static/                 # SPA دوزبانه (فارسی/انگلیسی): index.html، app.js (کاتالوگ EN داخلی)، styles.css، favicon، fonts
+    ├── static/                 # bilingual SPA (Persian/English): index.html, app.js (built-in EN catalog), styles.css, favicon, fonts
     └── tests/test_panel.py
 ```
 
 ---
 
-## نکات امنیتی
+## Security Notes
 
-- **پنل کنترل کامل سرور است:** ترمینال شل با دسترسی root روی سرورهای متصل کار می‌کند. پنل را فقط پشت HTTPS و با رمز قوی در معرض دسترسی قرار دهید.
-- مسیر مخفی پنل (`NODEGUARD_BASE_PATH`) دسترسی به UI/API را پنهان می‌کند و همه آدرس‌های دیگر را ۴۰۴ می‌کند، اما اگر مسیر لو برود امنیت را تأمین نمی‌کند؛ رمز قوی، HTTPS و محدودسازی IP/فایروال را جدی بگیرید. مسیر را در جای عمومی (مثلاً اسکرین‌شات یا لاگ) منتشر نکنید.
-- در حالت HTTP ساده، رمز ورود، کوکی نشست، توکن نصب و داده‌ها رمزنگاری نمی‌شوند؛ برای محیط واقعی حتماً از HTTPS استفاده کنید.
-- ایجنت با کاربر root اجرا می‌شود چون به docker socket، systemd و `/proc` نیاز دارد؛ دسترسی به سرور نود از طریق پنل معادل دسترسی root است.
-- توکن‌های ایجنت و نصب فقط به‌صورت هش ذخیره می‌شوند؛ فایل‌های `/etc/nodeguard-agent/config.json` و `/var/lib/nodeguard-agent/state.json` با مجوز 600 محافظت می‌شوند.
-- ایجنت هرگز پورت شنود باز نمی‌کند؛ فقط اتصالات خروجی به پنل برقرار می‌کند و همه درخواست‌ها را خودش آغاز می‌کند.
-- توکن نصب یک‌بارمصرف و دارای انقضاست؛ پس از استفاده باطل می‌شود.
-- دیتابیس و پشتیبان‌های آن را محرمانه نگه دارید و از دسترسی کاربران غیرمجاز به `/var/backups/nodeguard` جلوگیری کنید.
+- **The panel has full control of servers:** the shell terminal runs with root access on connected servers. Expose the panel only behind HTTPS with a strong password.
+- The secret panel path (`NODEGUARD_BASE_PATH`) hides the UI/API and returns 404 everywhere else, but it does not provide security if the path leaks; take strong passwords, HTTPS, and IP/firewall restrictions seriously. Do not post the path in public places (e.g. screenshots or logs).
+- In plain HTTP mode, the login password, session cookie, enroll token, and data are not encrypted; always use HTTPS in production.
+- The agent runs as root because it needs access to the Docker socket, systemd, and `/proc`; access to a node server through the panel is equivalent to root access.
+- Agent and enroll tokens are stored only as hashes; `/etc/nodeguard-agent/config.json` and `/var/lib/nodeguard-agent/state.json` are protected with mode 600.
+- The agent never opens a listening port; it only makes outbound connections to the panel and initiates all requests itself.
+- The enroll token is single-use with an expiry and is invalidated after use.
+- Keep the database and its backups confidential, and prevent unauthorized users from accessing `/var/backups/nodeguard`.
